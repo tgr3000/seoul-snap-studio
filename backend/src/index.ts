@@ -225,6 +225,14 @@ app.post(
     const sessionId = String(req.params.id);
     const shot = Number(req.params.shot);
 
+    console.log("[PHOTO UPLOAD] Request received:", {
+      sessionId,
+      shot,
+      fileReceived: Boolean(req.file),
+      fileSize: req.file?.size,
+      mimeType: req.file?.mimetype,
+    });
+
     try {
       if (!Number.isInteger(shot) || shot < 1 || shot > 4) {
         return res.status(400).json({
@@ -259,12 +267,20 @@ app.post(
       const filename = `shot-${shot}-${uuidv4()}.${ext}`;
       const storagePath = `${sessionId}/${filename}`;
 
-      const { error: uploadError } = await supabase.storage
+      console.log("[PHOTO UPLOAD] Uploading to bucket:", photoBucket);
+      console.log("[PHOTO UPLOAD] Storage path:", storagePath);
+
+      const { data: uploadData, error: uploadError } = await supabase.storage
         .from(photoBucket)
         .upload(storagePath, req.file.buffer, {
           contentType: req.file.mimetype,
           upsert: false,
         });
+
+      console.log("[PHOTO UPLOAD] Upload response:", {
+        path: uploadData?.path ?? null,
+        error: uploadError?.message ?? null,
+      });
 
       if (uploadError) {
         console.error("Supabase photo upload failed:", uploadError);
@@ -300,6 +316,13 @@ app.post(
             req.file.size,
           ]
         );
+
+        console.log("[PHOTO UPLOAD] Metadata saved:", {
+          sessionId,
+          shot,
+          filename,
+          photoId: saved.rows[0]?.id,
+        });
 
         res.status(201).json({
           photo: saved.rows[0],
