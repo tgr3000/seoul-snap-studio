@@ -7,3 +7,5 @@ frontend/node_modules/
 storage/
 backup-seoul-snap.sql
 backup-seoul-snap-clean.sqltest-proof.png
+test-proof.png
+.DS_Store
