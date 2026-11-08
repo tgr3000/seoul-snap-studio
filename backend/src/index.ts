@@ -144,17 +144,22 @@ app.get("/api/health", async (_req, res) => {
 // ============================================================
 
 app.post("/api/sessions", async (_req, res, next) => {
+  console.log("[CREATE SESSION] Request received");
+
   try {
+    console.log("[CREATE SESSION] Running INSERT query");
+
     const result = await pool.query(
       `INSERT INTO sessions(status)
        VALUES('CAPTURING')
-       RETURNING id, status, created_at`
+       RETURNING id,status,created_at`
     );
 
-    res.status(201).json({
-      session: result.rows[0],
-    });
+    console.log("[CREATE SESSION] INSERT success:", result.rows[0]);
+
+    res.status(201).json({ session: result.rows[0] });
   } catch (error) {
+    console.error("[CREATE SESSION] Error:", error);
     next(error);
   }
 });
