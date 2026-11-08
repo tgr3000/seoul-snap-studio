@@ -1,0 +1,74 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-seoulsnap}
+      POSTGRES_USER: ${POSTGRES_USER:-seoulsnap}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/sql/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-seoulsnap} -d ${POSTGRES_DB:-seoulsnap}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL}
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY}
+      SUPABASE_STORAGE_BUCKET: ${SUPABASE_STORAGE_BUCKET:-seoul-snap-photos}
+      PORT: 3001
+      DATABASE_URL: postgresql://postgres.dgwlffkslhnvvzkyqxzc:*Jakarta_28032005@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      PHOTO_STORAGE_DIR: /app/storage/photos
+      N8N_PHOTO_QC_WEBHOOK: ${N8N_PHOTO_QC_WEBHOOK:-}
+      N8N_PAYMENT_EVENT_WEBHOOK: ${N8N_PAYMENT_EVENT_WEBHOOK:-}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-12}
+      PHOTO_RETENTION_HOURS: ${PHOTO_RETENTION_HOURS:-24}
+      PHOTO_CLEANUP_INTERVAL_MS: ${PHOTO_CLEANUP_INTERVAL_MS:-3600000}
+      PAYMENT_PROOF_DIR: /app/storage/payment-proofs
+      MAX_PROOF_UPLOAD_MB: ${MAX_PROOF_UPLOAD_MB:-8}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?Set ADMIN_API_KEY in .env}
+    volumes:
+      - ./storage/photos:/app/storage/photos
+      - ./storage/payment-proofs:/app/storage/payment-proofs
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE: http://localhost:3001/api
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+  n8n:
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      N8N_SECURE_COOKIE: "false"
+      GENERIC_TIMEZONE: Asia/Jakarta
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./storage/photos:/data/photos:ro
+    ports:
+      - "5678:5678"
+
+volumes:
+  postgres_data:
+  n8n_data:

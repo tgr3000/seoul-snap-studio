@@ -1,0 +1,717 @@
+
+import "dotenv/config";
+import express, { type Request, type Response, type NextFunction } from "express";
+import cors from "cors";
+import helmet from "helmet";
+import multer from "multer";
+import path from "path";
+import fs from "fs/promises";
+import { v4 as uuidv4 } from "uuid";
+import { z } from "zod";
+import { pool } from "./db";
+import { createClient } from "@supabase/supabase-js";
+
+const app = express();
+const supabase = createClient(
+  process.env.SUPABASE_URL!,
+  process.env.SUPABASE_SECRET_KEY!
+);
+
+const photoBucket =
+  process.env.SUPABASE_STORAGE_BUCKET || "seoul-snap-photos";
+
+const port = Number(process.env.PORT || 3001);
+const storageDir =
+  process.env.PHOTO_STORAGE_DIR || path.resolve("storage/photos");
+const maxUploadMb = Number(process.env.MAX_UPLOAD_MB || 12);
+
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+  })
+);
+
+app.use(
+  cors({
+    origin: process.env.FRONTEND_ORIGIN || "http://localhost:5173",
+  })
+);
+
+app.use(express.json({ limit: "1mb" }));
+
+// ============================================================
+// MULTER - PHOTO UPLOAD
+// ============================================================
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: maxUploadMb * 1024 * 1024,
+  },
+  fileFilter: (_req, file, cb) => {
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+
+    if (allowed.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error("Only JPG, PNG, and WebP images are allowed"));
+    }
+  },
+});
+
+// ============================================================
+// PHOTO RETENTION: delete photo files + metadata after 24 hours
+// ============================================================
+
+const PHOTO_RETENTION_HOURS = Number(process.env.PHOTO_RETENTION_HOURS || 24);
+const CLEANUP_INTERVAL_MS = Number(process.env.PHOTO_CLEANUP_INTERVAL_MS || 60 * 60 * 1000);
+
+
+async function cleanupExpiredPhotos() {
+  const expired = await pool.query(
+    `SELECT id, session_id, filename
+     FROM photos
+     WHERE created_at < NOW() - ($1::text || ' hours')::interval`,
+    [PHOTO_RETENTION_HOURS]
+  );
+
+  let removedFiles = 0;
+
+  for (const photo of expired.rows as Array<{
+    id: string;
+    session_id: string;
+    filename: string;
+  }>) {
+    const storagePath = `${photo.session_id}/${photo.filename}`;
+
+    const { error } = await supabase.storage
+      .from(photoBucket)
+      .remove([storagePath]);
+
+    if (error) {
+      console.error(
+        "Could not delete expired photo from Supabase:",
+        storagePath,
+        error
+      );
+      continue;
+    }
+
+    removedFiles++;
+
+    await pool.query(
+      "DELETE FROM photos WHERE id = $1",
+      [photo.id]
+    );
+  }
+
+  if (expired.rowCount) {
+    console.log(
+      `Photo cleanup: ${expired.rowCount} metadata rows removed; ${removedFiles} cloud files deleted`
+    );
+  }
+}
+
+// Run once at startup and then periodically. Cleanup failures must not crash API.
+void cleanupExpiredPhotos().catch((error) => console.error("Initial photo cleanup failed:", error));
+setInterval(() => {
+  void cleanupExpiredPhotos().catch((error) => console.error("Photo cleanup failed:", error));
+}, CLEANUP_INTERVAL_MS).unref();
+
+// ============================================================
+// HEALTH CHECK
+// ============================================================
+
+app.get("/api/health", async (_req, res) => {
+  try {
+    await pool.query("SELECT 1");
+
+    res.json({
+      status: "ok",
+      service: "seoul-snap-api",
+      database: "connected",
+    });
+  } catch {
+    res.status(503).json({
+      status: "degraded",
+      database: "unavailable",
+    });
+  }
+});
+
+// ============================================================
+// CREATE SESSION
+// ============================================================
+
+app.post("/api/sessions", async (_req, res, next) => {
+  try {
+    const result = await pool.query(
+      `INSERT INTO sessions(status)
+       VALUES('CAPTURING')
+       RETURNING id, status, created_at`
+    );
+
+    res.status(201).json({
+      session: result.rows[0],
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ============================================================
+// GET SESSION DETAIL
+// ============================================================
+
+app.get("/api/sessions/:id", async (req, res, next) => {
+  const sessionId = String(req.params.id);
+
+  try {
+    const result = await pool.query(
+      `SELECT
+        s.id,
+        s.status,
+        s.qc_status,
+        s.qc_summary,
+        s.created_at,
+        COALESCE(
+          json_agg(
+            json_build_object(
+              'id', p.id,
+              'shotNumber', p.shot_number,
+              'filename', p.filename,
+              'qcScore', p.qc_score,
+              'qcStatus', p.qc_status,
+              'qcReason', p.qc_reason
+            )
+          ) FILTER (WHERE p.id IS NOT NULL),
+          '[]'
+        ) AS photos
+       FROM sessions s
+       LEFT JOIN photos p ON p.session_id = s.id
+       WHERE s.id = $1
+       GROUP BY s.id`,
+      [sessionId]
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        error: "Session not found",
+      });
+    }
+
+    res.json({
+      session: result.rows[0],
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ============================================================
+// UPLOAD PHOTO
+// ============================================================
+
+
+app.post(
+  "/api/sessions/:id/photos/:shot",
+  upload.single("photo"),
+  async (req, res, next) => {
+    const sessionId = String(req.params.id);
+    const shot = Number(req.params.shot);
+
+    try {
+      if (!Number.isInteger(shot) || shot < 1 || shot > 4) {
+        return res.status(400).json({
+          error: "Shot number must be 1 through 4",
+        });
+      }
+
+      if (!req.file) {
+        return res.status(400).json({
+          error: "Photo file is required",
+        });
+      }
+
+      const session = await pool.query(
+        "SELECT id FROM sessions WHERE id = $1",
+        [sessionId]
+      );
+
+      if (session.rowCount === 0) {
+        return res.status(404).json({
+          error: "Session not found",
+        });
+      }
+
+      const ext =
+        req.file.mimetype === "image/png"
+          ? "png"
+          : req.file.mimetype === "image/webp"
+            ? "webp"
+            : "jpg";
+
+      const filename = `shot-${shot}-${uuidv4()}.${ext}`;
+      const storagePath = `${sessionId}/${filename}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from(photoBucket)
+        .upload(storagePath, req.file.buffer, {
+          contentType: req.file.mimetype,
+          upsert: false,
+        });
+
+      if (uploadError) {
+        console.error("Supabase photo upload failed:", uploadError);
+        return res.status(500).json({
+          error: "Failed to upload photo to cloud storage",
+        });
+      }
+
+      try {
+        const saved = await pool.query(
+          `INSERT INTO photos(
+            session_id,
+            shot_number,
+            filename,
+            mime_type,
+            size_bytes
+          )
+          VALUES($1,$2,$3,$4,$5)
+          ON CONFLICT(session_id, shot_number)
+          DO UPDATE SET
+            filename = EXCLUDED.filename,
+            mime_type = EXCLUDED.mime_type,
+            size_bytes = EXCLUDED.size_bytes,
+            qc_score = NULL,
+            qc_status = 'PENDING',
+            qc_reason = NULL
+          RETURNING id, shot_number, filename, qc_status`,
+          [
+            sessionId,
+            shot,
+            filename,
+            req.file.mimetype,
+            req.file.size,
+          ]
+        );
+
+        res.status(201).json({
+          photo: saved.rows[0],
+        });
+      } catch (dbError) {
+        await supabase.storage
+          .from(photoBucket)
+          .remove([storagePath]);
+
+        throw dbError;
+      }
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+
+// ============================================================
+// COMPLETE SESSION + TRIGGER N8N QC
+// ============================================================
+
+app.post("/api/sessions/:id/complete", async (req, res, next) => {
+  const sessionId = String(req.params.id);
+
+  try {
+    const photos = await pool.query(
+      `SELECT id, shot_number, filename, mime_type, size_bytes
+       FROM photos
+       WHERE session_id = $1
+       ORDER BY shot_number`,
+      [sessionId]
+    );
+
+    if (photos.rowCount !== 4) {
+      return res.status(409).json({
+        error: "Exactly four photos are required before QC",
+        uploaded: photos.rowCount,
+      });
+    }
+
+    const updated = await pool.query(
+      `UPDATE sessions
+       SET status = 'QC_PENDING',
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING id`,
+      [sessionId]
+    );
+
+    if (updated.rowCount === 0) {
+      return res.status(404).json({
+        error: "Session not found",
+      });
+    }
+
+    const event = {
+      event: "photobooth.session.completed",
+      sessionId,
+      photos: photos.rows,
+    };
+
+    const webhook = process.env.N8N_PHOTO_QC_WEBHOOK;
+
+    if (webhook) {
+      const response = await fetch(webhook, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(event),
+      });
+
+      if (!response.ok) {
+        return res.status(502).json({
+          error: "Could not notify QC workflow",
+          detail: `n8n returned ${response.status}`,
+        });
+      }
+    }
+
+    res.json({
+      accepted: true,
+      sessionId,
+      qcStatus: "PENDING",
+      automationConfigured: Boolean(webhook),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ============================================================
+// PAYMENT API (manual QRIS verification)
+// ============================================================
+
+const paymentProofDir = path.resolve(process.env.PAYMENT_PROOF_DIR || "storage/payment-proofs");
+const proofUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: Number(process.env.MAX_PROOF_UPLOAD_MB || 8) * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+    if (allowed.includes(file.mimetype)) cb(null, true);
+    else cb(new Error("Payment proof must be JPG, PNG, or WebP"));
+  },
+});
+
+const paymentCreateSchema = z.object({
+  payerName: z.string().trim().min(2).max(120),
+});
+
+function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  const secret = process.env.ADMIN_API_KEY;
+  if (!secret) {
+    return res.status(503).json({ error: "Admin API is not configured" });
+  }
+  const provided = req.header("x-admin-key");
+  if (!provided || provided !== secret) {
+    return res.status(401).json({ error: "Unauthorized admin request" });
+  }
+  next();
+}
+
+// Create/get payment for a session (fixed price Rp15.000)
+app.post("/api/sessions/:id/payment", async (req, res, next) => {
+  const sessionId = String(req.params.id);
+  const parsed = paymentCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid payer name", details: parsed.error.flatten() });
+  }
+  try {
+    const session = await pool.query("SELECT id FROM sessions WHERE id=$1", [sessionId]);
+    if (!session.rowCount) return res.status(404).json({ error: "Session not found" });
+
+    const result = await pool.query(
+      `INSERT INTO payments(session_id, amount, payer_name)
+       VALUES($1,15000,$2)
+       ON CONFLICT(session_id) DO UPDATE SET
+         payer_name=EXCLUDED.payer_name,
+         updated_at=NOW()
+       RETURNING id, session_id, amount, currency, status, payer_name, created_at`,
+      [sessionId, parsed.data.payerName]
+    );
+    res.status(201).json({ payment: result.rows[0] });
+  } catch (error) { next(error); }
+});
+
+// Upload proof: multipart field name "proof"
+app.post("/api/sessions/:id/payment/proof", proofUpload.single("proof"), async (req, res, next) => {
+  const sessionId = String(req.params.id);
+  if (!req.file) return res.status(400).json({ error: "Payment proof file is required" });
+  try {
+    const paymentResult = await pool.query(
+      "SELECT id,status FROM payments WHERE session_id=$1", [sessionId]
+    );
+    if (!paymentResult.rowCount) return res.status(404).json({ error: "Payment record not found; create payment first" });
+    const payment = paymentResult.rows[0];
+    if (payment.status === "VERIFIED") return res.status(409).json({ error: "Payment already verified" });
+
+    await fs.mkdir(paymentProofDir, { recursive: true });
+    const ext = req.file.mimetype === "image/png" ? "png" : req.file.mimetype === "image/webp" ? "webp" : "jpg";
+    const filename = `${payment.id}-${uuidv4()}.${ext}`;
+    await fs.writeFile(path.join(paymentProofDir, filename), req.file.buffer, { flag: "wx" });
+
+    await pool.query(
+      `UPDATE payments SET proof_filename=$1, proof_mime_type=$2, proof_size_bytes=$3,
+       status='PROOF_SUBMITTED', rejection_reason=NULL, updated_at=NOW() WHERE id=$4`,
+      [filename, req.file.mimetype, req.file.size, payment.id]
+    );
+    res.status(201).json({ submitted: true, paymentId: payment.id, status: "PROOF_SUBMITTED" });
+  } catch (error) { next(error); }
+});
+
+// Public status endpoint; never exposes proof filename/path
+app.get("/api/sessions/:id/payment", async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, session_id, amount, currency, status, payer_name, rejection_reason, created_at, updated_at, verified_at
+       FROM payments WHERE session_id=$1`, [String(req.params.id)]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: "Payment not found" });
+    res.json({ payment: result.rows[0] });
+  } catch (error) { next(error); }
+});
+
+// Admin list and manual verification
+app.get("/api/admin/payments", requireAdmin, async (_req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT p.id,p.session_id,p.amount,p.currency,p.status,p.payer_name,
+       p.proof_filename,p.proof_mime_type,p.created_at,p.updated_at,
+       s.status AS session_status
+       FROM payments p JOIN sessions s ON s.id=p.session_id
+       ORDER BY p.created_at DESC LIMIT 200`
+    );
+    res.json({ payments: result.rows });
+  } catch (error) { next(error); }
+});
+
+app.post("/api/admin/payments/:id/verify", requireAdmin, async (req, res, next) => {
+  const actionSchema = z.object({ action: z.enum(["VERIFY","REJECT"]), reason: z.string().max(500).optional() });
+  const parsed = actionSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Action must be VERIFY or REJECT" });
+  try {
+    const status = parsed.data.action === "VERIFY" ? "VERIFIED" : "REJECTED";
+    const result = await pool.query(
+      `UPDATE payments SET status=$1, verified_at=CASE WHEN $1='VERIFIED' THEN NOW() ELSE NULL END,
+       verified_by='admin', rejection_reason=$2, updated_at=NOW()
+       WHERE id=$3 AND status='PROOF_SUBMITTED'
+       RETURNING id,session_id,amount,status,verified_at,rejection_reason`,
+      [status, parsed.data.action === "REJECT" ? (parsed.data.reason || "Proof rejected") : null, String(req.params.id)]
+    );
+    if (!result.rowCount) return res.status(409).json({ error: "Payment not found or not awaiting verification" });
+    res.json({ payment: result.rows[0] });
+  } catch (error) { next(error); }
+});
+
+// ============================================================
+// QC PAYLOAD VALIDATION
+// ============================================================
+
+const qcSchema = z.object({
+  overallStatus: z.enum([
+    "PASS",
+    "RETAKE_REQUIRED",
+    "REVIEW",
+  ]),
+  summary: z.string().max(2000).optional(),
+  photos: z
+    .array(
+      z.object({
+        photoId: z.string().uuid(),
+        score: z.number().int().min(0).max(100),
+        status: z.enum([
+          "PASS",
+          "RETAKE",
+          "REVIEW",
+        ]),
+        reason: z.string().max(500).nullable().optional(),
+      })
+    )
+    .length(4),
+});
+
+// ============================================================
+// RECEIVE QC RESULT FROM N8N
+// ============================================================
+
+// NOTE: Endpoint ini masih development.
+// Tambahkan autentikasi HMAC/shared secret sebelum production.
+
+app.post("/api/sessions/:id/qc", async (req, res, next) => {
+  const sessionId = String(req.params.id);
+
+  const parsed = qcSchema.safeParse(req.body);
+
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Invalid QC payload",
+      details: parsed.error.flatten(),
+    });
+  }
+
+  let client;
+
+  try {
+    client = await pool.connect();
+
+    await client.query("BEGIN");
+
+    const session = await client.query(
+      "SELECT id FROM sessions WHERE id = $1 FOR UPDATE",
+      [sessionId]
+    );
+
+    if (session.rowCount === 0) {
+      await client.query("ROLLBACK");
+
+      return res.status(404).json({
+        error: "Session not found",
+      });
+    }
+
+    const existingPhotos = await client.query(
+      "SELECT id FROM photos WHERE session_id = $1",
+      [sessionId]
+    );
+
+    if (existingPhotos.rowCount !== 4) {
+      await client.query("ROLLBACK");
+
+      return res.status(409).json({
+        error: "Session does not have exactly four photos",
+      });
+    }
+
+    const existingPhotoIds = new Set(
+      existingPhotos.rows.map((photo: { id: string }) => photo.id)
+    );
+
+    for (const photo of parsed.data.photos) {
+      if (!existingPhotoIds.has(photo.photoId)) {
+        await client.query("ROLLBACK");
+
+        return res.status(400).json({
+          error: "QC photo ID does not belong to this session",
+          photoId: photo.photoId,
+        });
+      }
+
+      await client.query(
+        `UPDATE photos
+         SET qc_score = $1,
+             qc_status = $2,
+             qc_reason = $3
+         WHERE id = $4
+           AND session_id = $5`,
+        [
+          photo.score,
+          photo.status,
+          photo.reason || null,
+          photo.photoId,
+          sessionId,
+        ]
+      );
+    }
+
+    await client.query(
+      `INSERT INTO qc_runs(
+        session_id,
+        overall_status,
+        summary,
+        payload
+      )
+      VALUES($1,$2,$3,$4)`,
+      [
+        sessionId,
+        parsed.data.overallStatus,
+        parsed.data.summary || null,
+        JSON.stringify(parsed.data),
+      ]
+    );
+
+    const sessionStatus =
+      parsed.data.overallStatus === "PASS"
+        ? "READY"
+        : "QC_ACTION_REQUIRED";
+
+    await client.query(
+      `UPDATE sessions
+       SET qc_status = $1,
+           qc_summary = $2,
+           status = $3,
+           updated_at = NOW()
+       WHERE id = $4`,
+      [
+        parsed.data.overallStatus,
+        parsed.data.summary || null,
+        sessionStatus,
+        sessionId,
+      ]
+    );
+
+    await client.query("COMMIT");
+
+    res.json({
+      saved: true,
+      sessionId,
+      qcStatus: parsed.data.overallStatus,
+    });
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    next(error);
+  } finally {
+    client?.release();
+  }
+});
+
+// ============================================================
+// ERROR HANDLER
+// ============================================================
+
+app.use(
+  (
+    err: any,
+    _req: Request,
+    res: Response,
+    _next: NextFunction
+  ) => {
+    console.error(err);
+
+    if (err instanceof multer.MulterError) {
+      return res.status(400).json({
+        error: "Photo upload error",
+        detail: err.message,
+      });
+    }
+
+    if (err.message === "Only JPG, PNG, and WebP images are allowed") {
+      return res.status(400).json({
+        error: err.message,
+      });
+    }
+
+    res.status(500).json({
+      error: "Internal server error",
+    });
+  }
+);
+
+// ============================================================
+// START SERVER
+// ============================================================
+
+app.listen(port, () => {
+  console.log(`Seoul Snap API listening on port ${port}`);
+});
