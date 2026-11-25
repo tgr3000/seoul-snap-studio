@@ -5,7 +5,6 @@ import cors from "cors";
 import helmet from "helmet";
 import multer from "multer";
 import path from "path";
-import fs from "fs/promises";
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import { pool } from "./db";
@@ -19,6 +18,75 @@ const supabase = createClient(
 
 const photoBucket =
   process.env.SUPABASE_STORAGE_BUCKET || "seoul-snap-photos";
+
+// Payment proofs use a separate private bucket. The backend creates it
+// automatically when it does not exist; the Supabase secret key stays server-side.
+const paymentProofBucket =
+  process.env.SUPABASE_PAYMENT_BUCKET || "payment-proofs";
+
+let paymentBucketReady: Promise<void> | null = null;
+
+async function ensurePaymentBucket(): Promise<void> {
+  if (!paymentBucketReady) {
+    paymentBucketReady = (async () => {
+      console.log(`[PAYMENT STORAGE] Checking bucket: ${paymentProofBucket}`);
+
+      if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY) {
+        throw new Error("SUPABASE_URL or SUPABASE_SECRET_KEY is not set");
+      }
+
+      // Only a successful listing may conclude "bucket missing"; any list error is
+      // reported as-is instead of being treated as "bucket does not exist".
+      const { data: buckets, error: listError } =
+        await supabase.storage.listBuckets();
+
+      if (listError) {
+        throw new Error(`Unable to check Supabase Storage buckets: ${listError.message}`);
+      }
+
+      const exists = buckets.some(
+        (bucket) => bucket.name === paymentProofBucket
+      );
+
+      const bucketOptions = {
+        public: false,
+        fileSizeLimit: 8 * 1024 * 1024,
+        allowedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
+      };
+
+      if (!exists) {
+        const { error: createError } = await supabase.storage.createBucket(
+          paymentProofBucket,
+          bucketOptions
+        );
+
+        // Another server instance may have created it at the same time.
+        if (createError && !createError.message.toLowerCase().includes("already exists")) {
+          throw new Error(`Unable to create payment proof bucket: ${createError.message}`);
+        }
+        console.log(`[PAYMENT STORAGE] Bucket created: ${paymentProofBucket} (private, 8 MB, jpeg/png/webp)`);
+      } else {
+        console.log(`[PAYMENT STORAGE] Bucket already exists: ${paymentProofBucket}`);
+        // Keep an existing bucket aligned with the required private settings.
+        // Failing here is non-fatal: the bucket exists and uploads still work.
+        const { error: updateError } = await supabase.storage.updateBucket(
+          paymentProofBucket,
+          bucketOptions
+        );
+        if (updateError) {
+          console.warn(`[PAYMENT STORAGE] Could not update bucket settings: ${updateError.message}`);
+        }
+      }
+
+      console.log(`[PAYMENT STORAGE] Private bucket ready: ${paymentProofBucket}`);
+    })().catch((error) => {
+      paymentBucketReady = null;
+      throw error;
+    });
+  }
+
+  await paymentBucketReady;
+}
 
 const port = Number(process.env.PORT || 3001);
 const storageDir =
@@ -438,7 +506,6 @@ app.post("/api/sessions/:id/complete", async (req, res, next) => {
 // PAYMENT API (manual QRIS verification)
 // ============================================================
 
-const paymentProofDir = path.resolve(process.env.PAYMENT_PROOF_DIR || "storage/payment-proofs");
 const proofUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: Number(process.env.MAX_PROOF_UPLOAD_MB || 8) * 1024 * 1024 },
@@ -489,31 +556,108 @@ app.post("/api/sessions/:id/payment", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-// Upload proof: multipart field name "proof"
-app.post("/api/sessions/:id/payment/proof", proofUpload.single("proof"), async (req, res, next) => {
-  const sessionId = String(req.params.id);
-  if (!req.file) return res.status(400).json({ error: "Payment proof file is required" });
-  try {
-    const paymentResult = await pool.query(
-      "SELECT id,status FROM payments WHERE session_id=$1", [sessionId]
-    );
-    if (!paymentResult.rowCount) return res.status(404).json({ error: "Payment record not found; create payment first" });
-    const payment = paymentResult.rows[0];
-    if (payment.status === "VERIFIED") return res.status(409).json({ error: "Payment already verified" });
+// Upload proof: multipart field name "proof". Files are stored in private Supabase Storage.
+app.post(
+  "/api/sessions/:id/payment/proof",
+  proofUpload.single("proof"),
+  async (req, res, next) => {
+    const sessionId = String(req.params.id);
+    if (!req.file) {
+      return res.status(400).json({ error: "Payment proof file is required" });
+    }
 
-    await fs.mkdir(paymentProofDir, { recursive: true });
-    const ext = req.file.mimetype === "image/png" ? "png" : req.file.mimetype === "image/webp" ? "webp" : "jpg";
-    const filename = `${payment.id}-${uuidv4()}.${ext}`;
-    await fs.writeFile(path.join(paymentProofDir, filename), req.file.buffer, { flag: "wx" });
+    let uploadedPath: string | null = null;
 
-    await pool.query(
-      `UPDATE payments SET proof_filename=$1, proof_mime_type=$2, proof_size_bytes=$3,
-       status='PROOF_SUBMITTED', rejection_reason=NULL, updated_at=NOW() WHERE id=$4`,
-      [filename, req.file.mimetype, req.file.size, payment.id]
-    );
-    res.status(201).json({ submitted: true, paymentId: payment.id, status: "PROOF_SUBMITTED" });
-  } catch (error) { next(error); }
-});
+    try {
+      await ensurePaymentBucket();
+
+      const paymentResult = await pool.query(
+        `SELECT id, status, proof_filename
+         FROM payments
+         WHERE session_id = $1`,
+        [sessionId]
+      );
+
+      if (!paymentResult.rowCount) {
+        return res.status(404).json({
+          error: "Payment record not found; create payment first",
+        });
+      }
+
+      const payment = paymentResult.rows[0];
+      if (payment.status === "VERIFIED") {
+        return res.status(409).json({ error: "Payment already verified" });
+      }
+
+      const ext =
+        req.file.mimetype === "image/png"
+          ? "png"
+          : req.file.mimetype === "image/webp"
+            ? "webp"
+            : "jpg";
+      const filename = `${payment.id}-${uuidv4()}.${ext}`;
+      uploadedPath = `${payment.id}/${filename}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from(paymentProofBucket)
+        .upload(uploadedPath, req.file.buffer, {
+          contentType: req.file.mimetype,
+          upsert: false,
+        });
+
+      if (uploadError) {
+        throw new Error(`Payment proof upload failed: ${uploadError.message}`);
+      }
+
+      try {
+        await pool.query(
+          `UPDATE payments
+           SET proof_filename = $1,
+               proof_mime_type = $2,
+               proof_size_bytes = $3,
+               status = 'PROOF_SUBMITTED',
+               rejection_reason = NULL,
+               updated_at = NOW()
+           WHERE id = $4`,
+          [uploadedPath, req.file.mimetype, req.file.size, payment.id]
+        );
+      } catch (dbError) {
+        await supabase.storage.from(paymentProofBucket).remove([uploadedPath]);
+        uploadedPath = null;
+        throw dbError;
+      }
+
+      // Remove the previous cloud proof after the new proof is safely saved.
+      // Legacy Render filenames have no slash and are intentionally ignored.
+      if (
+        payment.proof_filename &&
+        payment.proof_filename !== uploadedPath &&
+        payment.proof_filename.includes("/")
+      ) {
+        const { error: removeError } = await supabase.storage
+          .from(paymentProofBucket)
+          .remove([payment.proof_filename]);
+        if (removeError) {
+          console.warn("Could not remove previous payment proof:", removeError.message);
+        }
+      }
+
+      res.status(201).json({
+        submitted: true,
+        paymentId: payment.id,
+        status: "PROOF_SUBMITTED",
+      });
+    } catch (error) {
+      if (uploadedPath) {
+        await supabase.storage
+          .from(paymentProofBucket)
+          .remove([uploadedPath])
+          .catch(() => {});
+      }
+      next(error);
+    }
+  }
+);
 
 // Public status endpoint; never exposes proof filename/path
 app.get("/api/sessions/:id/payment", async (req, res, next) => {
@@ -527,9 +671,11 @@ app.get("/api/sessions/:id/payment", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-// Admin list and manual verification
+// Admin list and manual verification. Proof URLs are short-lived (10 minutes).
 app.get("/api/admin/payments", requireAdmin, async (_req, res, next) => {
   try {
+    await ensurePaymentBucket();
+
     const result = await pool.query(
       `SELECT p.id,p.session_id,p.amount,p.currency,p.status,p.payer_name,
        p.proof_filename,p.proof_mime_type,p.created_at,p.updated_at,
@@ -537,8 +683,28 @@ app.get("/api/admin/payments", requireAdmin, async (_req, res, next) => {
        FROM payments p JOIN sessions s ON s.id=p.session_id
        ORDER BY p.created_at DESC LIMIT 200`
     );
-    res.json({ payments: result.rows });
-  } catch (error) { next(error); }
+
+    const payments = await Promise.all(
+      result.rows.map(async (payment) => {
+        let proof_url: string | null = null;
+
+        if (payment.proof_filename && payment.proof_filename.includes("/")) {
+          const { data, error } = await supabase.storage
+            .from(paymentProofBucket)
+            .createSignedUrl(payment.proof_filename, 600);
+
+          if (!error) proof_url = data.signedUrl;
+          else console.warn("Could not create payment proof URL:", error.message);
+        }
+
+        return { ...payment, proof_url };
+      })
+    );
+
+    res.json({ payments });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.post("/api/admin/payments/:id/verify", requireAdmin, async (req, res, next) => {
@@ -759,6 +925,20 @@ app.use(
 // START SERVER
 // ============================================================
 
-app.listen(port, () => {
-  console.log(`Seoul Snap API listening on port ${port}`);
-});
+async function startServer() {
+  try {
+    await ensurePaymentBucket();
+  } catch (error) {
+    // Keep the API available for non-payment routes. Payment upload and admin
+    // routes retry bucket initialization and will return an error if it persists.
+    console.error(
+      `[PAYMENT STORAGE] Bucket setup failed: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+
+  app.listen(port, () => {
+    console.log(`Seoul Snap API listening on port ${port}`);
+  });
+}
+
+void startServer();
