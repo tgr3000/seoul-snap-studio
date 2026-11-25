@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">
+  <defs>
+    <radialGradient id="iris" cx=".5" cy=".8" r=".85"><stop offset="0" stop-color="#ffb0dc"/><stop offset=".45" stop-color="#9a7bff"/><stop offset="1" stop-color="#4a3fd8"/></radialGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c0f4f" stop-opacity=".75"/><stop offset=".55" stop-color="#1c0f4f" stop-opacity="0"/></linearGradient>
+    <clipPath id="clipIris"><circle cx="150" cy="160" r="108"/></clipPath>
+  </defs>
+  <circle cx="150" cy="160" r="108" fill="url(#iris)"/>
+  <g clip-path="url(#clipIris)"><rect x="0" y="40" width="300" height="200" fill="url(#shade)"/></g>
+  <circle cx="150" cy="160" r="108" fill="none" stroke="#2a1760" stroke-width="9"/>
+  <ellipse cx="150" cy="168" rx="38" ry="54" fill="#1a0d38"/>
+  <ellipse cx="108" cy="116" rx="30" ry="38" fill="#fff" transform="rotate(-22 108 116)"/>
+  <circle cx="198" cy="212" r="15" fill="#fff" opacity=".92"/>
+  <path d="M190 118 C 191 128 196 133 206 134 C 196 135 191 140 190 150 C 189 140 184 135 174 134 C 184 133 189 128 190 118Z" fill="#fff"/>
+  <path d="M30 150 C 52 48 242 22 272 122" stroke="#241337" stroke-width="20" fill="none" stroke-linecap="round"/>
+  <path d="M262 108 Q 282 90 298 64" stroke="#241337" stroke-width="13" fill="none" stroke-linecap="round"/>
+</svg>

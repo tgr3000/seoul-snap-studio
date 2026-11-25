@@ -53,3 +53,20 @@ Expected QC callback body:
 
 Photo statuses: `PASS`, `RETAKE`, `REVIEW`.
 Overall statuses: `PASS`, `RETAKE_REQUIRED`, `REVIEW`.
+
+## Anime AR Face Filters (frontend)
+Filter wajah real-time (Neko-chan, Usagi, Sakura, Kawaii, Magical Girl, Anime Eyes) memakai MediaPipe Face Landmarker
+(`@mediapipe/tasks-vision`), dijalankan sepenuhnya di browser, tidak ada gambar wajah yang dikirim ke server.
+
+- Kode: `frontend/src/ar/` (`faceTracker.ts` deteksi + smoothing One-Euro, `arFilters.ts` katalog + penggambaran, `oneEuro.ts`).
+- Preview dan hasil foto memakai fungsi gambar yang sama (`drawArFilter`), sehingga filter yang terlihat = filter yang tersimpan.
+- Aset PNG transparan: `frontend/public/filters/`, dirender dari SVG sumber di `frontend/art/` (`npm run ar:assets`, butuh Chrome).
+- Model `public/models/face_landmarker.task` (Google, float16) dan runtime WASM `public/mediapipe/wasm/` di-host sendiri.
+  Setelah upgrade `@mediapipe/tasks-vision`, jalankan `npm run ar:sync` agar versi WASM cocok dengan package.
+- Menambah filter: tambahkan SVG di `art/`, jalankan `npm run ar:assets`, lalu daftarkan di `AR_FILTERS` dan `drawArFilter`.
+
+## Photo Frame photostrip (frontend)
+Pilihan frame: Basic, Minimalist, Sakura, Scrapbook, Celestial, Pink Kawaii, Retro.
+- `frontend/src/frames/photoFrames.ts`: satu renderer `renderStrip()` dipakai untuk preview studio, preview pembayaran, thumbnail, dan file unduhan (900×2698 px).
+- Dekorasi digambar dengan clip yang mengecualikan keempat kotak foto, sehingga frame tidak pernah mengubah piksel foto. Tidak ada teks/branding pada photostrip.
+- Menambah frame: tambahkan id di `FRAMES`, latar di `background()`, dan dekorasi di `decorate()`.
