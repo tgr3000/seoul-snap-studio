@@ -430,6 +430,33 @@ app.post("/api/sessions/:id/payment", async (req, res, next) => {
         next(error);
     }
 });
+// Notify n8n (Payment Sync) after a proof is saved. Never throws: a webhook failure must not undo the upload.
+async function notifyPaymentSync(paymentId, sessionId) {
+    const url = process.env.N8N_PAYMENT_SYNC_WEBHOOK_URL;
+    const secret = process.env.N8N_PAYMENT_SYNC_WEBHOOK_SECRET;
+    if (!url || !secret) {
+        console.warn(`[PAYMENT SYNC] Webhook skipped: ${[!url && "N8N_PAYMENT_SYNC_WEBHOOK_URL", !secret && "N8N_PAYMENT_SYNC_WEBHOOK_SECRET"].filter(Boolean).join(", ")} not set`);
+        return;
+    }
+    try {
+        const response = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-admin-key": secret },
+            body: JSON.stringify({ event: "payment.proof_submitted", paymentId, sessionId }),
+            signal: AbortSignal.timeout(10_000),
+        });
+        if (response.ok) {
+            console.log(`[PAYMENT SYNC] Webhook sent for payment ${paymentId} (HTTP ${response.status})`);
+        }
+        else {
+            console.error(`[PAYMENT SYNC] Webhook failed for payment ${paymentId}: HTTP ${response.status}`);
+        }
+    }
+    catch (error) {
+        const name = error instanceof Error ? error.name : "Error";
+        console.error(`[PAYMENT SYNC] Webhook error for payment ${paymentId}: ${name === "TimeoutError" ? "timeout after 10s" : error instanceof Error ? error.message : String(error)}`);
+    }
+}
 // Upload proof: multipart field name "proof". Files are stored in private Supabase Storage.
 app.post("/api/sessions/:id/payment/proof", proofUpload.single("proof"), async (req, res, next) => {
     const sessionId = String(req.params.id);
@@ -494,6 +521,8 @@ app.post("/api/sessions/:id/payment/proof", proofUpload.single("proof"), async (
                 console.warn("Could not remove previous payment proof:", removeError.message);
             }
         }
+        // Proof is saved in Storage + DB; notify n8n (failure is logged only).
+        await notifyPaymentSync(payment.id, sessionId);
         res.status(201).json({
             submitted: true,
             paymentId: payment.id,
