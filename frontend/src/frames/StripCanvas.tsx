@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { FrameId, STRIP_H, STRIP_W, renderStrip } from "./photoFrames";
 
-type Props = { frame: FrameId; photos: (ImageBitmap | HTMLImageElement | null)[]; width: number; className?: string; label?: string };
+type Props = { frame: FrameId; photos: (ImageBitmap | HTMLImageElement | HTMLCanvasElement | null)[]; width: number; className?: string; label?: string };
 
 /** Canvas photostrip: memakai renderStrip() yang sama dengan file unduhan. */
 export function StripCanvas({ frame, photos, width, className, label }: Props) {

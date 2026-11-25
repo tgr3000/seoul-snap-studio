@@ -2,7 +2,7 @@ import type { FaceLandmarker } from "@mediapipe/tasks-vision";
 import { OneEuro } from "./oneEuro";
 
 // Indeks landmark MediaPipe Face Mesh (478 titik, termasuk iris). A = sisi kanan subjek, B = sisi kiri subjek.
-const LM = { top: 10, chin: 152, faceA: 234, faceB: 454, nose: 1, bridge: 168, eAout: 33, eAin: 133, eBout: 263, eBin: 362, irisA: 468, irisB: 473, cheekA: 205, cheekB: 425 } as const;
+const LM = { top: 10, chin: 152, faceA: 234, faceB: 454, nose: 1, bridge: 168, eAout: 33, eAin: 133, eBout: 263, eBin: 362, irisA: 468, irisB: 473, cheekA: 205, cheekB: 425, forehead: 9, mouth: 13 } as const;
 export type KeyName = keyof typeof LM;
 const KEYS = Object.keys(LM) as KeyName[];
 export type Pt = [number, number];

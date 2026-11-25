@@ -6,13 +6,15 @@ export const STRIP_W = 900, PAD = 42, GAP = 22, PH_W = STRIP_W - PAD * 2, PH_H =
 export const STRIP_H = PAD * 2 + PH_H * 4 + GAP * 3 + BOTTOM; // 2698
 export const photoRect = (i: number) => ({ x: PAD, y: PAD + i * (PH_H + GAP), w: PH_W, h: PH_H });
 
-export type FrameId = "basic" | "minimalist" | "sakura" | "scrapbook" | "celestial" | "pink" | "retro";
-export const FRAMES: { id: FrameId; name: string }[] = [
-  { id: "basic", name: "Basic" }, { id: "minimalist", name: "Minimalist" }, { id: "sakura", name: "Sakura" },
-  { id: "scrapbook", name: "Scrapbook" }, { id: "celestial", name: "Celestial" }, { id: "pink", name: "Pink Kawaii" }, { id: "retro", name: "Retro" }
-];
+import { ALL_FRAMES, CLASSIC_FRAMES, COLLECTION_FRAMES, type CollectionFrameId, type FrameId } from "../collection/catalog";
+import { collectionFill, decorateCollection, type FrameKit } from "./collectionFrames";
+export type { FrameId };
+/** FRAMES = 7 frame klasik (baris "PILIH FRAME"). ALL_FRAMES = klasik + 9 tema koleksi. */
+export const FRAMES: { id: FrameId; name: string }[] = CLASSIC_FRAMES.map(f => ({ id: f.id, name: f.name }));
+export { ALL_FRAMES };
+const isCollection = (id: FrameId): id is CollectionFrameId => COLLECTION_FRAMES.some(f => f.id === id);
 
-type Img = ImageBitmap | HTMLImageElement;
+type Img = ImageBitmap | HTMLImageElement | HTMLCanvasElement;
 type Ctx = CanvasRenderingContext2D;
 const imgSize = (i: Img) => i instanceof HTMLImageElement ? { w: i.naturalWidth, h: i.naturalHeight } : { w: i.width, h: i.height };
 
@@ -75,6 +77,7 @@ function background(ctx: Ctx, id: FrameId) {
     case "celestial": ctx.fillStyle = vGrad(ctx, [[0, "#1a1d52"], [.55, "#3a2f84"], [1, "#7b64c9"]]); break;
     case "pink": ctx.fillStyle = "#ffe2ee"; break;
     case "retro": ctx.fillStyle = "#f5ead2"; break;
+    default: if (isCollection(id)) ctx.fillStyle = collectionFill(ctx, id, KIT);
   }
   ctx.fillRect(0, 0, STRIP_W, STRIP_H);
 }
@@ -85,6 +88,7 @@ function outlineAll(ctx: Ctx, off: number, lw: number, color: string, dash: numb
 function matAll(ctx: Ctx, m: number, color: string) { ctx.fillStyle = color; for (let i = 0; i < 4; i++) { const r = photoRect(i); ctx.fillRect(r.x - m, r.y - m, r.w + m * 2, r.h + m * 2); } }
 
 function decorate(ctx: Ctx, id: FrameId) {
+  if (isCollection(id)) { decorateCollection(ctx, id, KIT); return; }
   const R = rng(id.length * 977 + id.charCodeAt(0));
   switch (id) {
     case "basic": break;
@@ -187,3 +191,6 @@ export function renderStrip(ctx: Ctx, frame: FrameId, photos: (Img | null | unde
   for (let i = 0; i < 4; i++) drawPhoto(ctx, photos[i], i);
   ctx.restore();
 }
+
+/** Helper yang dibagikan ke frame tema koleksi (frames/collectionFrames.ts). */
+const KIT: FrameKit = { W: STRIP_W, H: STRIP_H, bandY: BAND_Y, photoRect, gapY: GAP_Y, rng, petal, flower, star5, sparkle, heart, bow, outlineAll, matAll, vGrad };

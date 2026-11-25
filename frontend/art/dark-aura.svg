@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 700">
+  <defs><filter id="b"><feGaussianBlur stdDeviation="14"/></filter>
+  <radialGradient id="r" cx=".5" cy=".5" r=".5"><stop offset=".55" stop-color="#2a0a3a" stop-opacity="0"/><stop offset=".72" stop-color="#3a0a4a" stop-opacity=".6"/><stop offset=".86" stop-color="#150820" stop-opacity=".55"/><stop offset="1" stop-color="#150820" stop-opacity="0"/></radialGradient></defs>
+  <circle cx="350" cy="350" r="350" fill="url(#r)"/>
+  <g fill="none" stroke-linecap="round" filter="url(#b)"><path d="M100 440 C40 300 150 140 300 90" stroke="#ff2d55" stroke-width="22" opacity=".7"/><path d="M600 260 C660 400 550 560 400 610" stroke="#a02dff" stroke-width="22" opacity=".7"/></g>
+  <g fill="none" stroke-linecap="round" stroke="#ff6a8a"><path d="M96 450 C36 310 146 150 300 98" stroke-width="4" opacity=".85"/><path d="M604 250 C664 390 554 550 400 602" stroke-width="4" opacity=".85"/><path d="M180 140 q-30 40 -20 90 M520 560 q30 -40 20 -90 M470 90 q40 10 60 50" stroke-width="4"/></g>
+</svg>

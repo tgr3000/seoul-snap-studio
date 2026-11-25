@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 700">
+  <defs><filter id="b"><feGaussianBlur stdDeviation="12"/></filter>
+  <radialGradient id="r" cx=".5" cy=".5" r=".5"><stop offset=".55" stop-color="#ffb35a" stop-opacity="0"/><stop offset=".74" stop-color="#ff8a5a" stop-opacity=".45"/><stop offset=".88" stop-color="#c46bff" stop-opacity=".3"/><stop offset="1" stop-color="#c46bff" stop-opacity="0"/></radialGradient></defs>
+  <circle cx="350" cy="350" r="350" fill="url(#r)"/>
+  <g fill="none" stroke-linecap="round" filter="url(#b)"><path d="M120 420 C60 300 140 150 280 100" stroke="#ffd28a" stroke-width="20" opacity=".8"/><path d="M580 280 C640 400 560 550 420 600" stroke="#d6a0ff" stroke-width="20" opacity=".8"/></g>
+  <g fill="none" stroke-linecap="round" stroke="#fff4dd"><path d="M110 430 C55 310 135 160 280 108" stroke-width="5" opacity=".9"/><path d="M590 270 C645 390 565 540 420 592" stroke-width="5" opacity=".9"/><path d="M300 70 q40 -20 90 0 M300 640 q40 20 90 0" stroke-width="4"/></g>
+  <g fill="#fff"><circle cx="150" cy="170" r="6"/><circle cx="560" cy="540" r="6"/><circle cx="580" cy="160" r="4"/><circle cx="130" cy="560" r="4"/></g>
+</svg>

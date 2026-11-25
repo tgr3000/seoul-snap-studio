@@ -70,3 +70,8 @@ Pilihan frame: Basic, Minimalist, Sakura, Scrapbook, Celestial, Pink Kawaii, Ret
 - `frontend/src/frames/photoFrames.ts`: satu renderer `renderStrip()` dipakai untuk preview studio, preview pembayaran, thumbnail, dan file unduhan (900×2698 px).
 - Dekorasi digambar dengan clip yang mengecualikan keempat kotak foto, sehingga frame tidak pernah mengubah piksel foto. Tidak ada teks/branding pada photostrip.
 - Menambah frame: tambahkan id di `FRAMES`, latar di `background()`, dan dekorasi di `decorate()`.
+
+## Anime & Japanese Culture Collection
+Katalog tema di halaman Photobooth (`frontend/src/collection/`): **filter foto** (Manga Mood: Pencil Sketch, Classic Screentone, Dramatic Ink, Shoujo Manga; plus Vintage Film) dan **9 frame tema** (Pirate Adventure, Shinobi, Military, Idol Photocard, Idol Concert, Graduation, Idol Magazine, Japanese Magazine, Vintage Japan). Filter dan frame dipilih terpisah; mood selector merekomendasikan kombinasi.
+- `collection/catalog.ts` data & mood, `collection/looks.ts` pemrosesan canvas (non-destruktif, deterministik), `frames/collectionFrames.ts` desain frame (vektor canvas orisinal, tanpa logo/karakter resmi).
+- Filter diterapkan ke salinan foto saat preview/export; foto asli tidak diubah.

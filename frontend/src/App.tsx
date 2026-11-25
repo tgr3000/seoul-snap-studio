@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, Check, ChevronRight, Download, Heart, ImagePlus, LoaderCircle, RefreshCw, Sparkles, X, Upload, Wand2, Lock, Clock, XCircle, FlipHorizontal, Move, Trash2, Ban } from "lucide-react";
 import { StripCanvas } from "./frames/StripCanvas";
-import { FRAMES, STRIP_H, STRIP_W, renderStrip, type FrameId } from "./frames/photoFrames";
+import { ALL_FRAMES, FRAMES, STRIP_H, STRIP_W, renderStrip, type FrameId } from "./frames/photoFrames";
+import { CollectionPicker } from "./collection/CollectionPicker";
+import { lookedPhoto, processLook } from "./collection/looks";
+import type { LookId, MoodId } from "./collection/catalog";
 import { getFaceTracker, type FaceTracker, type FacePose } from "./ar/faceTracker";
 import { AR_FILTERS, assetUrl, drawArFilter, loadFilterAssets, type ArFilterId } from "./ar/arFilters";
 
@@ -253,11 +256,15 @@ export default function App() {
   const arCanvasRef = useRef<HTMLCanvasElement>(null);
   const trackerRef = useRef<FaceTracker | null>(null);
   const [arFilter, setArFilter] = useState<ArFilterId | "none">("none");
+  const [arTab, setArTab] = useState<"modes" | "kawaii">("modes");
   const [arStatus, setArStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [faceFound, setFaceFound] = useState(false);
   const [frameId, setFrameId] = useState<FrameId>("basic");
   const [photoImgs, setPhotoImgs] = useState<HTMLImageElement[]>([]);
-  const stripPhotos = useMemo(() => [0, 1, 2, 3].map(i => photoImgs[i] ?? null), [photoImgs]);
+  // Koleksi tema: filter foto (look) dan frame dipilih terpisah. Look diterapkan ke salinan canvas; foto asli (blob) tidak berubah.
+  const [look, setLook] = useState<LookId>("none");
+  const [mood, setMood] = useState<MoodId | null>(null);
+  const stripPhotos = useMemo(() => [0, 1, 2, 3].map(i => photoImgs[i] ? lookedPhoto(photoImgs[i], look) : null), [photoImgs, look]);
   // Decode foto hasil capture untuk preview photostrip (canvas). Foto asli (blob) tidak diubah.
   useEffect(() => {
     let alive = true;
@@ -464,11 +471,12 @@ export default function App() {
   async function downloadStrip() {
     // Unduhan hanya boleh jika backend sudah mengonfirmasi pembayaran (VERIFIED).
     if (!shots.length || payStatus !== "APPROVED") return;
-    const images = await Promise.all(shots.map(s => createImageBitmap(s.blob)));
+    const bitmaps = await Promise.all(shots.map(s => createImageBitmap(s.blob)));
+    const images = look === "none" ? bitmaps : bitmaps.map(b => processLook(b, look)); // filter yang sama dengan preview
     const canvas = document.createElement("canvas"); canvas.width = STRIP_W; canvas.height = STRIP_H;
     renderStrip(canvas.getContext("2d")!, frameId, images, 1); // renderer yang sama dengan preview
-    images.forEach(im => im.close());
-    const a = document.createElement("a"); a.download = `hoshi-studio-${frameId}-${Date.now()}.png`; a.href = canvas.toDataURL("image/png"); a.click();
+    bitmaps.forEach(im => im.close());
+    const a = document.createElement("a"); a.download = `hoshi-studio-${frameId}${look === "none" ? "" : "-" + look}-${Date.now()}.png`; a.href = canvas.toDataURL("image/png"); a.click();
   }
 
   function reset() { if ((payStatus === "WAITING" || payStatus === "APPROVED") && !window.confirm("Foto dan status pembayaran sesi ini akan dilepas dari layar. Lanjutkan?")) return; shots.forEach(s => URL.revokeObjectURL(s.url)); setShots([]); setSessionId(null); setQcStatus(null); setSessionSaved(false); setPayStatus("UNPAID"); setPayReason(null); setPayError(null); setProofFile(null); setProofName(""); setPaymentSubmitted(false); setMessage("Siap untuk sesi foto berikutnya."); }
@@ -488,9 +496,14 @@ export default function App() {
         <div className="camera-actions">{!streamOn ? <button className="btn-primary" onClick={startCamera}><Camera size={17}/> Aktifkan kamera</button> : <button className="btn-primary" onClick={takeFour} disabled={busy || shots.length > 0}><Camera size={17}/>{busy ? "Mengambil foto..." : "Ambil 4 Foto"}</button>}{streamOn && <button className="btn-icon" onClick={()=>{streamRef.current?.getTracks().forEach(t=>t.stop());streamRef.current=null;setStreamOn(false);}} aria-label="Matikan kamera" disabled={busy}><X size={17}/></button>}</div>
         <div className="ar-picker"><div className="ar-picker-head"><strong><Sparkles size={16}/> ANIME AR FILTERS</strong>
           <span className="ar-status" role="status">{arStatus === "loading" ? <><LoaderCircle className="spin" size={13}/> Memuat pendeteksi wajah…</> : arFilter === "none" ? "Pilih filter untuk mencoba" : !streamOn ? "Aktifkan kamera untuk melihat filter" : faceFound ? "✓ Wajah terdeteksi" : "Hadapkan wajahmu ke kamera"}</span></div>
+          <div className="ar-tabs" role="tablist" aria-label="Kategori AR filter">
+            <button role="tab" aria-selected={arTab === "modes"} className={arTab === "modes" ? "ar-tab active" : "ar-tab"} onClick={() => setArTab("modes")} data-testid="ar-tab-modes">Anime Modes</button>
+            <button role="tab" aria-selected={arTab === "kawaii"} className={arTab === "kawaii" ? "ar-tab active" : "ar-tab"} onClick={() => setArTab("kawaii")} data-testid="ar-tab-kawaii">Kawaii</button>
+            <button className="ar-reset" onClick={() => setArFilter("none")} disabled={busy || arFilter === "none"} data-testid="ar-reset"><RefreshCw size={12}/> Reset AR</button>
+          </div>
           <div className="ar-options" role="group" aria-label="Pilih Anime AR Filter">
             <button className={arFilter === "none" ? "ar-chip active" : "ar-chip"} aria-pressed={arFilter === "none"} onClick={() => setArFilter("none")} disabled={busy}><span className="ar-thumb none"><Ban size={20}/></span><span>None</span></button>
-            {AR_FILTERS.map(f => <button key={f.id} className={arFilter === f.id ? "ar-chip active" : "ar-chip"} aria-pressed={arFilter === f.id} onClick={() => setArFilter(f.id)} disabled={busy} data-testid={`ar-${f.id}`}><span className="ar-thumb"><img src={assetUrl(f.thumb)} alt="" draggable={false}/></span><span>{f.name}</span></button>)}
+            {AR_FILTERS.filter(f => f.group === arTab).map(f => <button key={f.id} className={arFilter === f.id ? "ar-chip active" : "ar-chip"} aria-pressed={arFilter === f.id} onClick={() => setArFilter(f.id)} disabled={busy} data-testid={`ar-${f.id}`}><span className="ar-thumb"><img src={assetUrl(f.thumb)} alt="" draggable={false}/></span><span>{f.name}</span></button>)}
           </div></div>
         <p className="message-line" role="status">{message}</p>
         <div className="waifu-panel"><div className="waifu-panel-head"><strong><Wand2 size={16}/> KARAKTER / WAIFU</strong>
@@ -502,15 +515,16 @@ export default function App() {
               <label>Rotasi<input type="range" min="-90" max="90" value={waifuRotation} disabled={busy} onChange={e=>setWaifuRotation(+e.target.value)}/><output>{waifuRotation}°</output></label></div>
             <div className="waifu-buttons"><button className={waifuFlip ? "btn-secondary small active" : "btn-secondary small"} aria-pressed={waifuFlip} onClick={()=>setWaifuFlip(f=>!f)} disabled={busy}><FlipHorizontal size={14}/> Balik horizontal</button><button className="btn-secondary small" onClick={resetWaifu} disabled={busy}><RefreshCw size={14}/> Reset</button><button className="btn-secondary small" onClick={()=>{if(waifuUrl)URL.revokeObjectURL(waifuUrl);setWaifuUrl(null);setWaifuFlip(false);}} disabled={busy}><Trash2 size={14}/> Hapus</button></div></>}
         </div></div>
-      <div className="editor-panel"><div className="panel-title"><span>POTRET BINTANGMU</span><Heart size={16}/></div><StripCanvas className="strip-canvas" frame={frameId} photos={stripPhotos} width={200} label={`Pratinjau photostrip frame ${FRAMES.find(f => f.id === frameId)?.name}, ${shots.length} dari 4 foto`}/>
+      <div className="editor-panel"><div className="panel-title"><span>POTRET BINTANGMU</span><Heart size={16}/></div><StripCanvas className="strip-canvas" frame={frameId} photos={stripPhotos} width={200} label={`Pratinjau photostrip frame ${ALL_FRAMES.find(f => f.id === frameId)?.name}, ${shots.length} dari 4 foto`}/>
         <div className="frame-label">PILIH FRAME</div>
         <div className="frame-options" role="group" aria-label="Pilih frame photostrip">{FRAMES.map(f => <button key={f.id} className={frameId === f.id ? "frame-chip active" : "frame-chip"} aria-pressed={frameId === f.id} onClick={() => setFrameId(f.id)} data-testid={`frame-${f.id}`}><StripCanvas className="frame-thumb" frame={f.id} photos={stripPhotos} width={36}/><span>{f.name}</span></button>)}</div>
-        <div className="filter-label">PILIH MOOD-MU</div><div className="filter-options">{(Object.keys(filters) as FilterName[]).map(f=><button key={f} className={filter===f?"filter-chip active":"filter-chip"} onClick={()=>setFilter(f)} disabled={busy}>{f}</button>)}</div>
+        <div className="filter-label">FILTER WARNA KAMERA</div><div className="filter-options">{(Object.keys(filters) as FilterName[]).map(f=><button key={f} className={filter===f?"filter-chip active":"filter-chip"} onClick={()=>setFilter(f)} disabled={busy}>{f}</button>)}</div>
         <div className="editor-actions"><button className="btn-secondary" onClick={reset} disabled={!shots.length||busy}><RefreshCw size={15}/> Ulangi semua</button><button className="btn-outline" onClick={downloadStrip} disabled={shots.length!==4||payStatus!=="APPROVED"} title={payStatus!=="APPROVED"?"Unduhan aktif setelah pembayaran disetujui admin":undefined}>{payStatus==="APPROVED"?<Download size={15}/>:<Lock size={15}/>} Unduh</button></div>
         <button className="btn-primary full" onClick={checkout} disabled={shots.length!==4||busy}>{busy&&shots.length===4?<LoaderCircle className="spin" size={16}/>:<Sparkles size={16}/>} {busy&&shots.length===4?"Menyimpan…":"Checkout"} <ChevronRight size={16}/></button>
         <p className="tip">Checkout menyimpan fotomu, menjalankan AI quality check, lalu lanjut ke pembayaran QRIS. Tombol Unduh aktif setelah pembayaran disetujui admin.</p>
         {qcStatus&&<div className="status-note"><Check size={15}/> AI QC: {qcStatus} {sessionId?`· ${sessionId.slice(0,8)}`:""}</div>}
       </div></div>
+      <CollectionPicker look={look} onLook={setLook} frame={frameId} onFrame={setFrameId} mood={mood} onMood={setMood} photos={stripPhotos} disabled={busy}/>
     </section>}
     {page === "payment" && <section className="studio-card payment-page"><div className="section-heading"><div><p className="eyebrow">PESANANMU</p><h2>Selesaikan <i>pembayaran</i></h2></div><span className="step-label">02 — PEMBAYARAN</span></div>
       <div className="payment-content"><div className="payment-preview"><h3>Photostrip-mu</h3>{shots.length === 4 ? <StripCanvas className="payment-canvas" frame={frameId} photos={stripPhotos} width={240} label="Photostrip-mu"/> : <div className="payment-empty"><ImagePlus size={28}/><p>Belum ada foto</p><button className="btn-primary" onClick={() => setPage("studio")}>Ke Photobooth</button></div>}</div>
