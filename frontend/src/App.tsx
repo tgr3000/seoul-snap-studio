@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Check, ChevronRight, Download, Heart, ImagePlus, LoaderCircle, RefreshCw, Sparkles, X, Upload, Wand2, Lock, Clock, XCircle, FlipHorizontal, Move, Trash2, Ban } from "lucide-react";
+import { Camera, Check, ChevronRight, Download, Heart, ImagePlus, LoaderCircle, RefreshCw, Sparkles, X, Upload, Wand2, Lock, Clock, XCircle, FlipHorizontal, Move, Trash2, Ban, Mail } from "lucide-react";
 import { StripCanvas } from "./frames/StripCanvas";
 import { ALL_FRAMES, FRAMES, STRIP_H, STRIP_W, renderStrip, type FrameId } from "./frames/photoFrames";
 import { CollectionPicker } from "./collection/CollectionPicker";
@@ -55,104 +55,26 @@ const filters: Record<FilterName, string> = {
 };
 
 /* ---------- Dekorasi visual (SVG + CSS), murni tampilan ---------- */
-const SKY_STARS = Array.from({ length: 34 }, (_, i) => ({
-  x: `${(i * 37 + 11) % 100}%`, y: `${(i * 53 + 7) % 96}%`,
-  s: `${2 + (i % 3)}px`, t: `${3 + (i % 5)}s`, d: `${-(i % 7) * 0.9}s`, plus: i % 6 === 0
-}));
-const SKY_PETALS = Array.from({ length: 14 }, (_, i) => ({
-  x: `${(i * 29 + 5) % 100}%`, s: `${10 + (i % 4) * 4}px`, t: `${13 + (i % 6) * 2}s`, d: `${-(i * 1.7)}s`
-}));
+function Sky() { return null; } // tema baru: tanpa latar bintang/kelopak animasi
 
-function Sky() {
-  return <div className="sky" aria-hidden="true">
-    {SKY_STARS.map((s, i) => <span key={`s${i}`} className={s.plus ? "sky-star plus" : "sky-star"} style={{ "--x": s.x, "--y": s.y, "--s": s.s, "--t": s.t, "--d": s.d } as React.CSSProperties} />)}
-    {SKY_PETALS.map((p, i) => <span key={`p${i}`} className="sky-petal" style={{ "--x": p.x, "--s": p.s, "--t": p.t, "--d": p.d } as React.CSSProperties} />)}
-  </div>;
-}
-
-function SvgDefs() {
-  return <svg className="svg-defs" aria-hidden="true" focusable="false"><defs>
-    <symbol id="sakura" viewBox="0 0 40 40">
-      {[0, 72, 144, 216, 288].map(r => <path key={r} transform={`rotate(${r} 20 20)`} fill="currentColor" d="M20 20 C11 15 11 4 17.5 2 L20 5 L22.5 2 C29 4 29 15 20 20Z" />)}
-      <circle cx="20" cy="20" r="3.4" fill="#ffe7a3" />
-      {[0, 72, 144, 216, 288].map(r => <circle key={r} cx="20" cy="13.5" r="1" fill="#e8a14f" transform={`rotate(${r} 20 20)`} />)}
-    </symbol>
-  </defs></svg>;
-}
-
+/** Logo: stempel hanko persegi dengan karakter 星 (hoshi = bintang). */
 function MoonMark() {
-  return <svg viewBox="0 0 40 40" aria-hidden="true"><defs><mask id="brandMoon"><rect width="40" height="40" fill="#fff" /><circle cx="25" cy="15" r="12" fill="#000" /></mask></defs>
-    <circle cx="19" cy="21" r="14" fill="#fff1b8" mask="url(#brandMoon)" />
-    <path d="M31 6l1.4 3.1 3.1 1.4-3.1 1.4L31 15l-1.4-3.1-3.1-1.4 3.1-1.4z" fill="#ffb7d5" />
-  </svg>;
+  return <svg viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="6" fill="currentColor" />
+    <text x="20" y="29" textAnchor="middle" fontSize="25" fontWeight="700" fill="#F4EFE6" fontFamily="'Shippori Mincho','Noto Serif JP',serif">星</text></svg>;
 }
 
-function HeroMoon() {
-  return <svg className="hero-moon" viewBox="0 0 200 200" aria-hidden="true">
-    <defs>
-      <mask id="heroMoonMask"><rect width="200" height="200" fill="#fff" /><circle cx="125" cy="85" r="62" fill="#000" /></mask>
-      <linearGradient id="heroMoonGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#fff8d6" /><stop offset="1" stopColor="#ffd88a" /></linearGradient>
-    </defs>
-    <circle cx="100" cy="100" r="70" fill="url(#heroMoonGrad)" mask="url(#heroMoonMask)" />
-    <g transform="translate(56 126) rotate(-31)">
-      <path d="M-11 -2 Q-8 -6 -5 -2" stroke="#7a4a63" strokeWidth="2.2" fill="none" strokeLinecap="round" />
-      <path d="M5 -2 Q8 -6 11 -2" stroke="#7a4a63" strokeWidth="2.2" fill="none" strokeLinecap="round" />
-      <ellipse cx="-12" cy="4" rx="4" ry="2.6" fill="#ffa6c4" opacity=".8" />
-      <ellipse cx="12" cy="4" rx="4" ry="2.6" fill="#ffa6c4" opacity=".8" />
-      <path d="M-3 4 Q0 8 3 4" stroke="#7a4a63" strokeWidth="2" fill="none" strokeLinecap="round" />
-    </g>
-    <path d="M150 28l2.6 6.4 6.4 2.6-6.4 2.6-2.6 6.4-2.6-6.4-6.4-2.6 6.4-2.6z" fill="#fff" opacity=".9" />
-  </svg>;
-}
-
-function HeroBranch() {
-  const flowers: [number, number, number, string][] = [[250, 30, 38, "#ffb7d5"], [200, 52, 34, "#ffd9ea"], [160, 24, 30, "#f58fc0"], [152, 112, 40, "#ffb7d5"], [100, 148, 34, "#ffd9ea"], [182, 166, 30, "#ffb7d5"], [270, 80, 24, "#ffd9ea"]];
-  return <svg className="hero-branch" viewBox="0 0 300 200" aria-hidden="true">
-    <g fill="none" stroke="#8a6192" strokeLinecap="round">
-      <path d="M300 18 C230 30 190 62 150 112 C130 136 100 150 70 150" strokeWidth="5" />
-      <path d="M215 46 C200 26 180 20 160 24" strokeWidth="3.5" />
-      <path d="M165 96 C160 130 170 150 182 166" strokeWidth="3" />
-      <path d="M262 26 C268 50 272 64 270 80" strokeWidth="3" />
-    </g>
-    {flowers.map(([x, y, s, c], i) => <use key={i} href="#sakura" x={x - s / 2} y={y - s / 2} width={s} height={s} style={{ color: c }} />)}
-    <circle cx="120" cy="136" r="4" fill="#f58fc0" /><circle cx="208" cy="20" r="3.5" fill="#ffb7d5" />
-  </svg>;
-}
-
-function Mascot({ size = 90 }: { size?: number }) {
-  return <svg width={size} height={size} viewBox="-60 -60 120 120" aria-hidden="true">
-    <path d="M0,-48 L12.93,-17.8 L45.65,-14.83 L20.92,6.8 L28.21,38.83 L0,22 L-28.21,38.83 L-20.92,6.8 L-45.65,-14.83 L-12.93,-17.8 Z" fill="#fff1b8" stroke="#fff1b8" strokeWidth="12" strokeLinejoin="round" />
-    <ellipse cx="-9" cy="-3" rx="3.4" ry="4.4" fill="#4a2f5e" /><ellipse cx="9" cy="-3" rx="3.4" ry="4.4" fill="#4a2f5e" />
-    <circle cx="-8" cy="-4.6" r="1.3" fill="#fff" /><circle cx="10" cy="-4.6" r="1.3" fill="#fff" />
-    <ellipse cx="-17" cy="5" rx="5" ry="3" fill="#ffa6c4" opacity=".85" /><ellipse cx="17" cy="5" rx="5" ry="3" fill="#ffa6c4" opacity=".85" />
-    <path d="M-4 5 Q-2 10 0 6.5 Q2 10 4 5" stroke="#4a2f5e" strokeWidth="2" fill="none" strokeLinecap="round" />
-  </svg>;
-}
-
-function PhotoArtBack() {
-  return <svg viewBox="0 0 186 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <defs><linearGradient id="paBack" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#2b2d78" /><stop offset=".6" stopColor="#7a5fc4" /><stop offset="1" stopColor="#f5a6cf" /></linearGradient></defs>
-    <rect width="186" height="220" fill="url(#paBack)" />
-    {[[30, 30], [150, 24], [110, 60], [46, 80], [160, 96]].map(([x, y], i) => <circle key={i} cx={x} cy={y} r={i % 2 ? 1.6 : 2.2} fill="#fff" opacity=".9" />)}
-    <circle cx="140" cy="62" r="20" fill="#fff1b8" opacity=".95" />
-    <path d="M0 190 C40 165 80 185 120 170 C150 160 170 170 186 165 L186 220 L0 220Z" fill="#3a2c7a" opacity=".85" />
-    <use href="#sakura" x="14" y="150" width="34" height="34" style={{ color: "#ffb7d5" }} />
-    <use href="#sakura" x="120" y="132" width="26" height="26" style={{ color: "#ffd9ea" }} />
-  </svg>;
-}
-
-function PhotoArtFront() {
-  return <svg viewBox="0 0 186 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <defs><linearGradient id="paFront" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#ffd3e8" /><stop offset=".55" stopColor="#c9b8ff" /><stop offset="1" stopColor="#6f7bd6" /></linearGradient></defs>
-    <rect width="186" height="220" fill="url(#paFront)" />
-    <use href="#sakura" x="8" y="10" width="44" height="44" style={{ color: "#fff" }} opacity=".75" />
-    <use href="#sakura" x="136" y="150" width="36" height="36" style={{ color: "#fff" }} opacity=".7" />
-    <path d="M150 28l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="#fff" />
-    <g transform="translate(93 112)"><g transform="scale(1.35)"><path d="M0,-48 L12.93,-17.8 L45.65,-14.83 L20.92,6.8 L28.21,38.83 L0,22 L-28.21,38.83 L-20.92,6.8 L-45.65,-14.83 L-12.93,-17.8 Z" fill="#fff1b8" stroke="#fff1b8" strokeWidth="12" strokeLinejoin="round" />
-      <ellipse cx="-9" cy="-3" rx="3.4" ry="4.4" fill="#4a2f5e" /><ellipse cx="9" cy="-3" rx="3.4" ry="4.4" fill="#4a2f5e" />
-      <circle cx="-8" cy="-4.6" r="1.3" fill="#fff" /><circle cx="10" cy="-4.6" r="1.3" fill="#fff" />
-      <ellipse cx="-17" cy="5" rx="5" ry="3" fill="#ffa6c4" opacity=".85" /><ellipse cx="17" cy="5" rx="5" ry="3" fill="#ffa6c4" opacity=".85" />
-      <path d="M-4 5 Q-2 10 0 6.5 Q2 10 4 5" stroke="#4a2f5e" strokeWidth="2" fill="none" strokeLinecap="round" /></g></g>
+/** Ilustrasi hero: photostrip 4-cut datar (ink + vermilion) di atas lingkaran matahari. */
+function HeroStrip() {
+  const panels = [
+    <g key="0"><rect width="150" height="112" fill="#E9DFCB"/><circle cx="75" cy="58" r="30" fill="#E5432D"/><rect y="84" width="150" height="28" fill="#17140F"/></g>,
+    <g key="1"><rect width="150" height="112" fill="#17140F"/><path d="M75 18l8 24 25 1-20 16 7 25-20-15-20 15 7-25-20-16 25-1z" fill="#F4EFE6"/></g>,
+    <g key="2"><rect width="150" height="112" fill="#F4EFE6"/>{[0,72,144,216,288].map(r => <ellipse key={r} cx="75" cy="38" rx="13" ry="22" fill="#E5432D" transform={`rotate(${r} 75 58)`}/>)}<circle cx="75" cy="58" r="7" fill="#17140F"/></g>,
+    <g key="3"><rect width="150" height="112" fill="#E5432D"/><path d="M0 112 L50 46 L88 90 L110 62 L150 112Z" fill="#17140F"/><circle cx="112" cy="30" r="12" fill="#F4EFE6"/></g>
+  ];
+  return <svg className="hero-strip" viewBox="0 0 220 560" aria-hidden="true">
+    <rect x="4" y="4" width="212" height="552" rx="6" fill="#F4EFE6" stroke="#17140F" strokeWidth="3"/>
+    {panels.map((g, i) => <g key={i} transform={`translate(35 ${24 + i * 126})`}><clipPath id={`hsp${i}`}><rect width="150" height="112"/></clipPath><g clipPath={`url(#hsp${i})`}>{g}</g><rect width="150" height="112" fill="none" stroke="#17140F" strokeWidth="2"/></g>)}
+    <text x="110" y="540" textAnchor="middle" fontSize="13" letterSpacing="4" fontWeight="700" fill="#17140F" fontFamily="'Zen Kaku Gothic New',sans-serif">HOSHI STUDIO</text>
   </svg>;
 }
 
@@ -350,6 +272,8 @@ export default function App() {
     setProofFile(file); setProofName(file.name);
   }
 
+  const [emailTo, setEmailTo] = useState(""); const [emailBusy, setEmailBusy] = useState(false); const [emailMsg, setEmailMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
   async function submitPayment() {
     if (!sessionId || !proofFile || payerName.trim().length < 2 || payBusy) return;
     setPayBusy(true); setPayError(null);
@@ -468,24 +392,52 @@ export default function App() {
     finally { setBusy(false); }
   }
 
-  async function downloadStrip() {
-    // Unduhan hanya boleh jika backend sudah mengonfirmasi pembayaran (VERIFIED).
-    if (!shots.length || payStatus !== "APPROVED") return;
+  /** Render photostrip final (filter + frame yang sama dengan preview) -> canvas 900x2698. */
+  async function renderFinalCanvas() {
     const bitmaps = await Promise.all(shots.map(s => createImageBitmap(s.blob)));
     const images = look === "none" ? bitmaps : bitmaps.map(b => processLook(b, look)); // filter yang sama dengan preview
     const canvas = document.createElement("canvas"); canvas.width = STRIP_W; canvas.height = STRIP_H;
     renderStrip(canvas.getContext("2d")!, frameId, images, 1); // renderer yang sama dengan preview
     bitmaps.forEach(im => im.close());
+    return canvas;
+  }
+
+  async function downloadStrip() {
+    // Unduhan hanya boleh jika backend sudah mengonfirmasi pembayaran (VERIFIED).
+    if (!shots.length || payStatus !== "APPROVED") return;
+    const canvas = await renderFinalCanvas();
     const a = document.createElement("a"); a.download = `hoshi-studio-${frameId}${look === "none" ? "" : "-" + look}-${Date.now()}.png`; a.href = canvas.toDataURL("image/png"); a.click();
+  }
+
+  async function sendEmail() {
+    if (!sessionId || shots.length !== 4 || payStatus !== "APPROVED" || emailBusy) return;
+    const addr = emailTo.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr)) { setEmailMsg({ ok: false, text: "Masukkan alamat email yang valid." }); return; }
+    setEmailBusy(true); setEmailMsg(null);
+    try {
+      const canvas = await renderFinalCanvas();
+      const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, "image/png"));
+      if (!blob) throw new Error("Foto belum bisa disiapkan. Coba lagi.");
+      const form = new FormData(); form.append("email", addr); form.append("photo", blob, "hoshi-studio.png");
+      const res = await fetch(`${API}/sessions/${sessionId}/photo/email`, { method: "POST", body: form });
+      if (!res.ok) {
+        const detail = await res.json().catch(() => null) as { error?: string } | null;
+        throw new Error(res.status === 429 ? "Tunggu sebentar sebelum mengirim lagi." : res.status === 403 ? "Pembayaran belum disetujui admin." : detail?.error || "Email gagal dikirim. Coba lagi nanti.");
+      }
+      setEmailMsg({ ok: true, text: `Tautan foto dikirim ke ${addr}. Cek kotak masuk (atau folder spam).` });
+    } catch (e) { setEmailMsg({ ok: false, text: e instanceof TypeError ? "Tidak bisa terhubung ke server. Periksa koneksi lalu coba lagi." : e instanceof Error ? e.message : "Email gagal dikirim." }); }
+    finally { setEmailBusy(false); }
   }
 
   function reset() { if ((payStatus === "WAITING" || payStatus === "APPROVED") && !window.confirm("Foto dan status pembayaran sesi ini akan dilepas dari layar. Lanjutkan?")) return; shots.forEach(s => URL.revokeObjectURL(s.url)); setShots([]); setSessionId(null); setQcStatus(null); setSessionSaved(false); setPayStatus("UNPAID"); setPayReason(null); setPayError(null); setProofFile(null); setProofName(""); setPaymentSubmitted(false); setMessage("Siap untuk sesi foto berikutnya."); }
 
-  return <main className="app-shell"><SvgDefs/><Sky/>
+  const emailBox = payStatus === "APPROVED" && shots.length === 4 ? <div className="email-box" data-testid="email-box"><label htmlFor="email-to">Kirim foto ke email</label><div className="email-row"><input id="email-to" type="email" inputMode="email" autoComplete="email" placeholder="nama@email.com" value={emailTo} onChange={e=>{setEmailTo(e.target.value);setEmailMsg(null);}} disabled={emailBusy}/><button className="btn-primary" onClick={sendEmail} disabled={emailBusy||!emailTo.trim()}>{emailBusy?<LoaderCircle className="spin" size={16}/>:<Mail size={16}/>} {emailBusy?"Mengirim…":"Kirim Foto ke Email"}</button></div>{emailMsg&&<p className={emailMsg.ok?"email-msg ok":"email-msg err"} role="status">{emailMsg.text}</p>}</div> : null;
+
+  return <main className="app-shell"><Sky/>
     <nav className="nav" aria-label="Navigasi utama"><button className="brand" onClick={() => setPage("home")} aria-label="Hoshi Studio, ke beranda"><span className="brand-mark"><MoonMark/></span><span>Hoshi <em>Studio</em></span></button>
       <div className="nav-links"><button className={page === "home" ? "nav-link active" : "nav-link"} onClick={() => setPage("home")}>Beranda</button><button className={page === "studio" ? "nav-link active" : "nav-link"} onClick={() => setPage("studio")}>Photobooth</button></div></nav>
-    {page === "home" && <><section className="hero"><div className="hero-copy"><p className="eyebrow"><Sparkles size={14}/> PHOTOBOOTH ANIME · HOSHI STUDIO</p><h1>Abadikan momen,<br/><i>bersinar bersama bintang.</i></h1><p className="hero-text">Photobooth bernuansa anime Jepang di bawah langit malam penuh bintang dan sakura. Ambil 4 foto, pilih filter, lalu hadirkan karakter favoritmu.</p><div className="hero-tags"><span>♡ 4 CUT FOTO</span><span>✦ FILTER LEMBUT</span><span>✿ TAMBAH WAIFU</span></div><div className="hero-cta-row"><button className="btn-primary home-cta" onClick={() => setPage("studio")}>Mulai Foto <ChevronRight size={17}/></button><span className="hero-price">Hanya <strong>Rp15.000</strong> / sesi</span></div></div>
-      <div className="hero-art" aria-hidden="true"><div className="hero-glow"/><HeroMoon/><div className="polaroid p-back"><div className="photo-art"><PhotoArtBack/></div></div><div className="polaroid p-front"><div className="photo-art"><PhotoArtFront/></div><small>setiap momen punya cahaya ✦</small></div><HeroBranch/><div className="tape">bintang kecilmu ♡</div><span className="sparkle s1">✦</span><span className="sparkle s2">✿</span><span className="sparkle s3">✧</span></div></section>
+    {page === "home" && <><section className="hero"><div className="hero-copy"><p className="eyebrow"><span className="eyebrow-dot"/> PHOTOBOOTH ANIME · HOSHI STUDIO</p><h1>Abadikan momen,<br/><i>bersinar bersama bintang.</i></h1><p className="hero-text">Photobooth bernuansa anime Jepang di bawah langit malam penuh bintang dan sakura. Ambil 4 foto, pilih filter, lalu hadirkan karakter favoritmu.</p><div className="hero-tags"><span>♡ 4 CUT FOTO</span><span>✦ FILTER LEMBUT</span><span>✿ TAMBAH WAIFU</span></div><div className="hero-cta-row"><button className="btn-primary home-cta" onClick={() => setPage("studio")}>Mulai Foto <ChevronRight size={17}/></button><span className="hero-price">Hanya <strong>Rp15.000</strong> / sesi</span></div></div>
+      <div className="hero-art" aria-hidden="true"><div className="hero-sun"/><HeroStrip/><span className="hero-stamp">星<small>HOSHI</small></span><span className="hero-vert">四コマ · 4 CUT</span></div></section>
       <section className="feature-row" aria-label="Cara kerja"><article className="feature-card"><span className="feature-icon"><Camera size={22}/></span><span className="feature-step">LANGKAH 01</span><h3>Ambil 4 foto</h3><p>Nyalakan kamera, countdown berjalan otomatis, dan empat cut langsung siap.</p></article><article className="feature-card"><span className="feature-icon"><Wand2 size={22}/></span><span className="feature-step">LANGKAH 02</span><h3>Percantik gaya anime</h3><p>Pilih filter lembut, coba filter AR anime yang mengikuti wajahmu, lalu tambahkan waifu favoritmu dan atur posisinya dengan sekali seret.</p></article><article className="feature-card"><span className="feature-icon"><Heart size={22}/></span><span className="feature-step">LANGKAH 03</span><h3>Simpan &amp; bayar mudah</h3><p>Bayar lewat QRIS, lalu unduh photostrip-mu sebagai kenang-kenangan.</p></article></section></>}
     {page === "studio" && <section className="studio-card"><div className="section-heading"><div><p className="eyebrow">PHOTOBOOTH</p><h2>Ayo ambil <i>four cut</i></h2></div><span className="step-label">01 — STUDIO</span></div>
       <div className="studio-grid"><div className="camera-wrap"><div className="camera-top"><span><i className="live-dot"/> PREVIEW KAMERA</span><span>{streamOn ? "● LIVE" : "○ OFFLINE"}</span></div>
@@ -535,12 +487,14 @@ export default function App() {
         {(payStatus === "UNPAID" || payStatus === "REJECTED") && <div className="payment-form"><label>Nama pembayar<input value={payerName} onChange={e=>setPayerName(e.target.value)} placeholder="Nama sesuai pembayaran" autoComplete="name"/></label><label>Bukti pembayaran<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>chooseProof(e.target.files?.[0]||null)}/></label>{proofName&&<small className="tip">File dipilih: {proofName}</small>}<button className="btn-primary full" onClick={submitPayment} disabled={!sessionId||payerName.trim().length<2||!proofFile||payBusy}>{payBusy?<LoaderCircle className="spin" size={16}/>:null} {payStatus==="REJECTED"?"Kirim Ulang Bukti":"Saya Sudah Bayar"} <ChevronRight size={16}/></button></div>}
         {payStatus === "WAITING" && <button className="btn-primary full" onClick={() => setPage("success")}>Lihat status pembayaran <ChevronRight size={16}/></button>}
         {payStatus === "APPROVED" && <button className="btn-primary full" onClick={downloadStrip} disabled={shots.length!==4}><Download size={16}/> Unduh photostrip</button>}
+        {emailBox}
         <button className="btn-secondary full" onClick={() => setPage("studio")}>Kembali ke photobooth</button><p className="tip">Pembayaran QRIS diverifikasi manual oleh admin. Status Disetujui hanya muncul setelah admin menyetujui di sistem.</p></div></div></section>}
     {page === "success" && <section className="studio-card success-page"><div className="success-icon">{payStatus==="APPROVED"?<Check size={36}/>:payStatus==="REJECTED"?<XCircle size={36}/>:<Clock size={36}/>}</div>
       <p className="eyebrow">{payStatus==="APPROVED"?"PEMBAYARAN DISETUJUI":payStatus==="REJECTED"?"PEMBAYARAN DITOLAK":payStatus==="WAITING"?"BUKTI TERKIRIM":"BELUM ADA BUKTI"}</p>
       <h2>{payStatus==="APPROVED"?<>Fotomu <i>siap diunduh!</i></>:payStatus==="REJECTED"?<>Bukti perlu <i>dikirim ulang</i></>:payStatus==="WAITING"?<>Terima kasih <i>banyak!</i></>:<>Kirim bukti <i>pembayaran</i></>}</h2>
       <PaymentStatusCard status={payStatus} reason={payReason} checking={payChecking} error={payError} canRefresh={!!sessionId} onRefresh={refreshPayment}/>
       <div className="success-actions"><button className="btn-primary" onClick={downloadStrip} disabled={shots.length!==4||payStatus!=="APPROVED"}>{payStatus==="APPROVED"?<Download size={16}/>:<Lock size={16}/>} Unduh photostrip</button>{(payStatus==="REJECTED"||payStatus==="UNPAID")&&<button className="btn-outline" onClick={()=>setPage("payment")}>Kirim bukti pembayaran</button>}<button className="btn-secondary" onClick={()=>setPage("home")}>Kembali ke beranda</button></div>
+      {emailBox}
       <p className="tip">Admin memeriksa pembayaran secara manual. Tombol unduh baru aktif setelah status Disetujui.</p></section>}
     <footer><span>HOSHI STUDIO © 2026</span><span>ABADIKAN HAL-HAL KECIL ♡</span><span>PENGALAMAN FOTO LOCAL-FIRST</span></footer></main>;
 }

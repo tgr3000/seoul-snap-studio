@@ -185,6 +185,8 @@ async function cleanupExpiredPhotos() {
     }
 
     removedFiles++;
+    // Final photostrip stored for the email link (idempotent; ignore if absent).
+    await supabase.storage.from(photoBucket).remove([stripStoragePath(photo.session_id)]);
 
     await pool.query(
       "DELETE FROM photos WHERE id = $1",
@@ -692,6 +694,99 @@ app.post(
   }
 );
 
+// ============================================================
+// EMAIL FINAL PHOTO via n8n (no SMTP here: n8n + Resend send the email)
+// ============================================================
+const emailPhotoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: Number(process.env.MAX_EMAIL_PHOTO_MB || 10) * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (["image/png", "image/jpeg"].includes(file.mimetype)) cb(null, true);
+    else cb(new Error("Photo must be PNG or JPEG"));
+  },
+});
+const emailSchema = z.object({ email: z.string().trim().toLowerCase().email().max(254) });
+const emailCooldown = new Map<string, number>(); // sessionId -> last accepted request (ms)
+const EMAIL_COOLDOWN_MS = 30_000;
+const maskEmail = (e: string) => e.replace(/^(.).*(@.*)$/, "$1***$2");
+const stripStoragePath = (sessionId: string) => `${sessionId}/strip.png`;
+
+// multipart fields: "email" (text) + "photo" (final photostrip, PNG/JPEG).
+// Flow: payment must be VERIFIED -> store final photo in the existing photo bucket ->
+// create signed URL -> POST { email, photoUrl } to N8N_EMAIL_WEBHOOK_URL.
+// An email failure never touches the stored photo, payment, or download.
+app.post("/api/sessions/:id/photo/email", emailPhotoUpload.single("photo"), async (req, res, next) => {
+  const sessionId = String(req.params.id);
+  try {
+    const parsed = emailSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Email tidak valid" });
+    if (!req.file) return res.status(400).json({ error: "File foto wajib dikirim (field \"photo\")" });
+
+    const url = process.env.N8N_EMAIL_WEBHOOK_URL;
+    if (!url) {
+      console.warn("[PHOTO EMAIL] N8N_EMAIL_WEBHOOK_URL not set");
+      return res.status(503).json({ error: "Pengiriman email belum dikonfigurasi" });
+    }
+
+    const paymentResult = await pool.query("SELECT id, status FROM payments WHERE session_id=$1", [sessionId]);
+    if (!paymentResult.rowCount) return res.status(404).json({ error: "Payment not found" });
+    if (paymentResult.rows[0].status !== "VERIFIED") {
+      return res.status(403).json({ error: "Pembayaran belum disetujui admin" });
+    }
+
+    const last = emailCooldown.get(sessionId) || 0;
+    if (Date.now() - last < EMAIL_COOLDOWN_MS) {
+      return res.status(429).json({ error: "Tunggu sebentar sebelum mengirim lagi" });
+    }
+    emailCooldown.set(sessionId, Date.now());
+
+    // 1) Store the final photo (fixed path per session, overwritten on re-send).
+    const path = stripStoragePath(sessionId);
+    const { error: uploadError } = await supabase.storage
+      .from(photoBucket)
+      .upload(path, req.file.buffer, { contentType: req.file.mimetype, upsert: true });
+    if (uploadError) {
+      emailCooldown.delete(sessionId);
+      console.error("[PHOTO EMAIL] Could not store final photo:", uploadError.message);
+      return res.status(500).json({ error: "Foto gagal disimpan. Coba lagi nanti." });
+    }
+
+    // 2) Signed URL works for public and private buckets; lifetime = photo retention window.
+    const expiresIn = Math.max(3600, Math.round(PHOTO_RETENTION_HOURS * 3600));
+    const { data: signed, error: signError } = await supabase.storage.from(photoBucket).createSignedUrl(path, expiresIn);
+    if (signError || !signed?.signedUrl) {
+      emailCooldown.delete(sessionId);
+      console.error("[PHOTO EMAIL] Could not create signed URL:", signError?.message);
+      return res.status(500).json({ error: "Tautan foto gagal dibuat. Coba lagi nanti." });
+    }
+
+    // 3) Tell n8n. Failure is reported separately; the stored photo stays.
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (process.env.N8N_EMAIL_WEBHOOK_SECRET) headers["x-admin-key"] = process.env.N8N_EMAIL_WEBHOOK_SECRET;
+    let response: globalThis.Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ email: parsed.data.email, photoUrl: signed.signedUrl }),
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (error) {
+      emailCooldown.delete(sessionId);
+      const timeout = error instanceof Error && error.name === "TimeoutError";
+      console.error(`[PHOTO EMAIL] n8n request failed for ${maskEmail(parsed.data.email)}: ${timeout ? "timeout after 15s" : error instanceof Error ? error.message : String(error)}`);
+      return res.status(timeout ? 504 : 502).json({ error: "Layanan email tidak merespons. Coba lagi nanti.", photoStored: true });
+    }
+    if (!response.ok) {
+      emailCooldown.delete(sessionId);
+      console.error(`[PHOTO EMAIL] n8n returned HTTP ${response.status} for ${maskEmail(parsed.data.email)}`);
+      return res.status(502).json({ error: "Email gagal dikirim. Coba lagi nanti.", photoStored: true });
+    }
+    console.log(`[PHOTO EMAIL] Sent via n8n for session ${sessionId} to ${maskEmail(parsed.data.email)} (HTTP ${response.status})`);
+    res.json({ sent: true });
+  } catch (error) { next(error); }
+});
+
 // Public status endpoint; never exposes proof filename/path
 app.get("/api/sessions/:id/payment", async (req, res, next) => {
   try {
@@ -942,7 +1037,7 @@ app.use(
       });
     }
 
-    if (err.message === "Only JPG, PNG, and WebP images are allowed") {
+    if (err.message === "Only JPG, PNG, and WebP images are allowed" || err.message === "Photo must be PNG or JPEG") {
       return res.status(400).json({
         error: err.message,
       });
