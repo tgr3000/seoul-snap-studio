@@ -1,6 +1,6 @@
-# Kirim link foto ke email (n8n → Resend)
+# Kirim link foto ke email (n8n → Brevo SMTP)
 
-Backend **tidak** memakai SMTP dan tidak memegang API key Resend. Backend hanya menyimpan foto final, membuat tautan, dan memanggil webhook n8n. Workflow n8n (`Webhook → Edit Fields → HTTP Request → Resend API`) yang mengirim email.
+Backend **tidak** memakai SMTP dan tidak memegang kredensial Brevo. Backend hanya menyimpan foto final, membuat tautan, dan memanggil webhook n8n. Workflow n8n (`Webhook → Edit Fields → Send an Email (SMTP Brevo)`) yang mengirim email.
 
 ## Alur
 1. Frontend (setelah pembayaran **Disetujui**) mengirim `multipart/form-data` ke
@@ -14,7 +14,8 @@ Backend **tidak** memakai SMTP dan tidak memegang API key Resend. Backend hanya 
 | Nama | Keterangan |
 |---|---|
 | `N8N_EMAIL_WEBHOOK_URL` | **Production URL** webhook n8n (wajib) |
-| `N8N_EMAIL_WEBHOOK_SECRET` | opsional; jika diisi dikirim sebagai header `x-admin-key` (Header Auth di n8n) |
+| `N8N_EMAIL_WEBHOOK_SECRET` | wajib bila Webhook n8n memakai Header Auth; harus sama persis dengan **Value** credential |
+| `N8N_EMAIL_WEBHOOK_HEADER_NAME` | nama header, default `x-admin-key`; harus sama persis dengan **Name** credential Header Auth |
 | `PHOTO_RETENTION_HOURS` | sudah ada (default 24); juga menjadi masa berlaku link |
 | `MAX_EMAIL_PHOTO_MB` | opsional, default 10 |
 
@@ -30,10 +31,9 @@ Backend **tidak** memakai SMTP dan tidak memegang API key Resend. Backend hanya 
 `email` sudah huruf kecil dan tervalidasi. Di n8n: `{{ $json.body.email }}` dan `{{ $json.body.photoUrl }}`.
 
 ## Setup n8n
-- **Webhook**: Method `POST`, Respond **"When Last Node Finishes"** (jika "Immediately", sukses selalu dilaporkan walau Resend gagal). Header Auth `x-admin-key` bila memakai secret. Workflow **Active**, pakai Production URL.
-- **Edit Fields**: ambil `email` dan `photoUrl` dari `body`.
-- **HTTP Request → Resend** (`POST https://api.resend.com/emails`, Authorization Bearer di credential n8n): `to` = email, isi HTML berisi tombol/tautan ke `photoUrl`. Gunakan pengirim dari domain yang sudah diverifikasi di Resend.
-- Node HTTP Request harus gagal (non-2xx) jika Resend menolak, agar backend melaporkan error ke pengunjung.
+- **Webhook**: Method `POST`, Respond **"When Last Node Finishes"** (jika "Immediately", sukses selalu dilaporkan walau SMTP gagal). Authentication = Header Auth; credential **Name** = nilai `N8N_EMAIL_WEBHOOK_HEADER_NAME` (default `x-admin-key`), **Value** = `N8N_EMAIL_WEBHOOK_SECRET`. Workflow **Active**, pakai Production URL.
+- **Edit Fields**: `email` = `{{ $json.body.email }}`, `photoUrl` = `{{ $json.body.photoUrl }}`.
+- **Send an Email** (credential SMTP Brevo): From = pengirim Brevo terverifikasi, To = `{{ $json.email }}`, Subject = `Your Hoshi Studio Photos Are Ready!`, HTML berisi tautan `{{ $json.photoUrl }}`. Node harus gagal jika SMTP menolak (jangan aktifkan Continue On Fail).
 
 ## Respons backend
 | Status | Arti |

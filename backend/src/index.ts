@@ -761,11 +761,17 @@ app.post("/api/sessions/:id/photo/email", emailPhotoUpload.single("photo"), asyn
     }
 
     // 3) Tell n8n. Failure is reported separately; the stored photo stays.
+    // Header name must match the n8n Header Auth credential "Name" exactly (default x-admin-key).
+    // Values are trimmed: a stray space/newline pasted into Render env makes n8n answer 403.
+    const url_ = url.trim();
+    const secret = (process.env.N8N_EMAIL_WEBHOOK_SECRET || "").trim();
+    const authHeader = (process.env.N8N_EMAIL_WEBHOOK_HEADER_NAME || "x-admin-key").trim();
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (process.env.N8N_EMAIL_WEBHOOK_SECRET) headers["x-admin-key"] = process.env.N8N_EMAIL_WEBHOOK_SECRET;
+    if (secret) headers[authHeader] = secret;
+    else console.warn("[PHOTO EMAIL] N8N_EMAIL_WEBHOOK_SECRET not set - request sent WITHOUT auth header");
     let response: globalThis.Response;
     try {
-      response = await fetch(url, {
+      response = await fetch(url_, {
         method: "POST",
         headers,
         body: JSON.stringify({ email: parsed.data.email, photoUrl: signed.signedUrl }),
@@ -779,8 +785,13 @@ app.post("/api/sessions/:id/photo/email", emailPhotoUpload.single("photo"), asyn
     }
     if (!response.ok) {
       emailCooldown.delete(sessionId);
-      console.error(`[PHOTO EMAIL] n8n returned HTTP ${response.status} for ${maskEmail(parsed.data.email)}`);
-      return res.status(502).json({ error: "Email gagal dikirim. Coba lagi nanti.", photoStored: true });
+      const detail = (await response.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 200);
+      const hint =
+        response.status === 401 || response.status === 403 ? `auth rejected: check n8n Header Auth name equals "${authHeader}" and value equals N8N_EMAIL_WEBHOOK_SECRET (secret ${secret ? "is set" : "NOT set"})`
+        : response.status === 404 ? "webhook not found: workflow not Published/Active, or URL is the /webhook-test/ URL, or path mismatch"
+        : response.status >= 500 ? "workflow error: open n8n Executions (likely Edit Fields or Brevo SMTP node)" : "unexpected response";
+      console.error(`[PHOTO EMAIL] n8n returned HTTP ${response.status} for ${maskEmail(parsed.data.email)} - ${hint}. n8n said: ${detail}`);
+      return res.status(502).json({ error: response.status === 401 || response.status === 403 ? "Layanan email menolak permintaan (konfigurasi autentikasi). Hubungi admin." : "Email gagal dikirim. Coba lagi nanti.", photoStored: true });
     }
     console.log(`[PHOTO EMAIL] Sent via n8n for session ${sessionId} to ${maskEmail(parsed.data.email)} (HTTP ${response.status})`);
     res.json({ sent: true });
