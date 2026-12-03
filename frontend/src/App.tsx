@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Check, ChevronRight, Download, Heart, ImagePlus, LoaderCircle, RefreshCw, Sparkles, Upload, Wand2, Lock, Clock, XCircle, FlipHorizontal, Move, Trash2, Mail, Palette, VideoOff } from "lucide-react";
+import { Camera, Check, ChevronRight, Download, Heart, ImagePlus, LoaderCircle, RefreshCw, Wand2, Lock, Clock, XCircle, Mail, Palette, VideoOff } from "lucide-react";
 import { StripCanvas } from "./frames/StripCanvas";
 import { ALL_FRAMES, FRAMES, STRIP_H, STRIP_W, renderStrip, type FrameId } from "./frames/photoFrames";
 import { ThemeDrawer } from "./collection/ThemeDrawer";
-import { ArFilterPanel } from "./ar/ArFilterPanel";
+import { ArFilterPanel, ArStatus } from "./ar/ArFilterPanel";
+import { CharacterPanel } from "./studio/CharacterPanel";
+import { Sakura, Sparkle, Rule } from "./ui/Decor";
 import { lookedPhoto, processLook } from "./collection/looks";
 import { lookName, frameName, type LookId, type MoodId } from "./collection/catalog";
 import { getFaceTracker, type FaceTracker, type TrackedFace } from "./ar/faceTracker";
@@ -197,6 +199,7 @@ export default function App() {
   const [camState, setCamState] = useState<CamState>("idle");
   const [shotNo, setShotNo] = useState(0); // foto yang sedang disiapkan saat capture (1..4), 0 = tidak sedang capture
   const [themeOpen, setThemeOpen] = useState(false);
+  const [toolTab, setToolTab] = useState<"filter" | "char">("filter");
   const [notice, setNotice] = useState<string | null>(null); // umpan balik singkat (mis. unduhan berhasil)
   const [frameId, setFrameId] = useState<FrameId>("basic");
   const [photoImgs, setPhotoImgs] = useState<HTMLImageElement[]>([]);
@@ -473,12 +476,14 @@ export default function App() {
     <nav className="nav" aria-label="Navigasi utama"><button className="brand" onClick={() => setPage("home")} aria-label="Hoshi Studio, ke beranda"><span className="brand-mark"><MoonMark/></span><span>Hoshi <em>Studio</em></span></button>
       <div className="nav-links"><button className={page === "home" ? "nav-link active" : "nav-link"} onClick={() => setPage("home")}>Beranda</button><button className={page === "studio" ? "nav-link active" : "nav-link"} onClick={() => setPage("studio")}>Photobooth</button></div></nav>
     {page === "home" && <><section className="hero"><div className="hero-copy"><p className="eyebrow"><span className="eyebrow-dot"/> PHOTOBOOTH ANIME · HOSHI STUDIO</p><h1>Abadikan momen,<br/><i>bersinar bersama bintang.</i></h1><p className="hero-text">Photobooth bernuansa anime Jepang di bawah langit malam penuh bintang dan sakura. Ambil 4 foto, pilih filter, lalu hadirkan karakter favoritmu.</p><div className="hero-tags"><span>♡ 4 CUT FOTO</span><span>✦ FILTER LEMBUT</span><span>✿ TAMBAH WAIFU</span></div><div className="hero-cta-row"><button className="btn-primary home-cta" onClick={() => setPage("studio")}>Mulai Foto <ChevronRight size={17}/></button><span className="hero-price">Hanya <strong>Rp15.000</strong> / sesi</span></div></div>
-      <div className="hero-art" aria-hidden="true"><div className="hero-sun"/><HeroStrip/><span className="hero-stamp">星<small>HOSHI</small></span><span className="hero-vert">四コマ · 4 CUT</span></div></section>
+      <div className="hero-art" aria-hidden="true"><div className="hero-sun"/><HeroStrip/><Sparkle size={26} className="hero-spark a"/><Sparkle size={16} className="hero-spark b"/><span className="hero-stamp">星<small>HOSHI</small></span><span className="hero-vert">四コマ · 4 CUT</span></div></section>
+      <Rule/>
       <section className="feature-row" aria-label="Cara kerja"><article className="feature-card"><span className="feature-icon"><Camera size={22}/></span><span className="feature-step">LANGKAH 01</span><h3>Ambil 4 foto</h3><p>Nyalakan kamera, countdown berjalan otomatis, dan empat cut langsung siap.</p></article><article className="feature-card"><span className="feature-icon"><Wand2 size={22}/></span><span className="feature-step">LANGKAH 02</span><h3>Percantik gaya anime</h3><p>Pilih filter lembut, coba filter AR anime yang mengikuti wajahmu, lalu tambahkan waifu favoritmu dan atur posisinya dengan sekali seret.</p></article><article className="feature-card"><span className="feature-icon"><Heart size={22}/></span><span className="feature-step">LANGKAH 03</span><h3>Simpan &amp; bayar mudah</h3><p>Bayar lewat QRIS, lalu unduh photostrip-mu sebagai kenang-kenangan.</p></article></section></>}
     {page === "studio" && <section className="studio" aria-labelledby="studio-title">
-      <header className="studio-head"><h2 id="studio-title">Photobooth</h2><p>Ambil empat foto, pilih frame, lalu lanjut ke checkout.</p></header>
+      <header className="studio-head"><Sakura size={22} className="head-mark"/><h2 id="studio-title">Photobooth</h2><p>Ambil empat foto, pilih frame, lalu lanjut ke checkout.</p></header>
       <div className="booth">
         <div className="booth-stage">
+          <div className="stage-wrap"><span className="tape tape-l" aria-hidden="true"/><span className="tape tape-r" aria-hidden="true"/>
           <div className="video-stage" ref={stageRef}>
             <video ref={videoRef} autoPlay playsInline muted className={streamOn ? "video-on" : "video-off"} style={{ filter: filters[filter] }}/>
             {!streamOn && <div className="camera-placeholder" role={camState === "idle" || camState === "requesting" ? undefined : "alert"}>
@@ -489,8 +494,9 @@ export default function App() {
             {arFilter !== "none" && <canvas ref={arCanvasRef} className="ar-overlay" aria-hidden="true"/>}
             {waifuUrl && <img className={dragging ? "waifu-overlay dragging" : busy ? "waifu-overlay locked" : "waifu-overlay"} src={waifuUrl} alt={`Karakter ${waifuName}. Seret atau gunakan tombol panah untuk memindahkan`} draggable={false} tabIndex={0} data-testid="waifu-overlay" style={{ left: `${waifuX}%`, top: `${waifuY}%`, width: `${waifuSize}%`, transform: `translate(-50%,-50%) rotate(${waifuRotation}deg) scaleX(${waifuFlip ? -1 : 1})` }} onPointerDown={waifuPointerDown} onPointerMove={waifuPointerMove} onPointerUp={waifuPointerEnd} onPointerCancel={waifuPointerEnd} onKeyDown={waifuKeyDown}/>}
             <span className="stage-chip"><i className={streamOn ? "dot live" : "dot"} aria-hidden="true"/>{busy && shotNo ? `Foto ${shotNo} dari 4` : streamOn ? "Kamera aktif" : "Kamera mati"}</span>
+            {(streamOn || camState === "idle") && <p className="stage-note" role="status" aria-live="polite">{arFilter !== "none" && streamOn ? <ArStatus value={arFilter} arStatus={arStatus} faceCount={faceCount} streamOn={streamOn}/> : message}</p>}
             {countdown !== null && <div className="countdown" aria-hidden="true">{countdown === 0 ? "✓" : countdown}</div>}
-          </div>
+          </div></div>
           <div className="cam-bar">
             {!streamOn
               ? <button className="btn-primary grow" onClick={startCamera} disabled={camState === "requesting"}>{camState === "requesting" ? <LoaderCircle className="spin" size={17} aria-hidden="true"/> : <Camera size={17} aria-hidden="true"/>}{camState === "requesting" ? "Menunggu izin…" : camState === "idle" ? "Aktifkan kamera" : "Coba lagi"}</button>
@@ -499,11 +505,10 @@ export default function App() {
                 : <button className="btn-primary grow" onClick={takeFour} disabled={busy || shots.length > 0}>{busy ? <LoaderCircle className="spin" size={17} aria-hidden="true"/> : <Camera size={17} aria-hidden="true"/>}{busy ? `Mengambil foto ${shotNo} dari 4…` : "Ambil 4 foto"}</button>}
             {streamOn && <button className="btn-secondary" onClick={stopCamera} disabled={busy}><VideoOff size={16} aria-hidden="true"/> Matikan</button>}
           </div>
-          <p className="message-line" role="status" aria-live="polite">{message}</p>
         </div>
 
         <aside className="booth-side" aria-label="Hasil foto">
-          <div className="side-head"><h3>Photostrip</h3><span>{shots.length} dari 4 foto</span></div>
+          <div className="side-head"><h3><span className="marker">Photostrip</span></h3><span>{shots.length} dari 4 foto</span></div>
           <div className="strip-row">
             <StripCanvas className="strip-canvas" frame={frameId} photos={stripPhotos} width={stripW} label={`Pratinjau photostrip frame ${ALL_FRAMES.find(f => f.id === frameId)?.name}, ${shots.length} dari 4 foto`}/>
             <div className="side-controls">
@@ -528,19 +533,17 @@ export default function App() {
         </aside>
 
         <div className="booth-tools">
-          <ArFilterPanel value={arFilter} onChange={setArFilter} intensity={intensity} onIntensity={setIntensity} arStatus={arStatus} faceCount={faceCount} streamOn={streamOn} busy={busy}/>
-          <details className="waifu-panel">
-            <summary><Wand2 size={16} aria-hidden="true"/> Karakter sendiri{waifuUrl ? ` · ${waifuName}` : ""}</summary>
-            <div className="waifu-inner">
-              <input ref={stickerInputRef} type="file" accept="image/png,image/webp,image/jpeg" hidden onChange={e=>{e.target.files?.[0]&&loadImageFile(e.target.files[0]);e.target.value="";}}/>
-              <button className="btn-secondary small" onClick={()=>stickerInputRef.current?.click()} disabled={busy}><Upload size={14} aria-hidden="true"/>{waifuUrl?"Ganti karakter":"Unggah karakter"}</button>
-              {!waifuUrl ? <p className="tip">Unggah PNG transparan (karakter anime, stiker, atau maskot). Setelah itu seret langsung di preview kamera untuk mengatur posisinya.</p> : <>
-                <p className="waifu-hint"><Move size={14} aria-hidden="true"/><span>Seret <strong>{waifuName}</strong> di preview, atau fokus lalu pakai tombol panah.</span></p>
-                <div className="waifu-controls"><label>Ukuran<input type="range" min="8" max="60" value={waifuSize} disabled={busy} onChange={e=>setWaifuSize(+e.target.value)}/><output>{waifuSize}%</output></label>
-                  <label>Rotasi<input type="range" min="-90" max="90" value={waifuRotation} disabled={busy} onChange={e=>setWaifuRotation(+e.target.value)}/><output>{waifuRotation}°</output></label></div>
-                <div className="waifu-buttons"><button className={waifuFlip ? "btn-secondary small active" : "btn-secondary small"} aria-pressed={waifuFlip} onClick={()=>setWaifuFlip(f=>!f)} disabled={busy}><FlipHorizontal size={14} aria-hidden="true"/> Balik</button><button className="btn-secondary small" onClick={resetWaifu} disabled={busy}><RefreshCw size={14} aria-hidden="true"/> Reset</button><button className="btn-secondary small" onClick={()=>{if(waifuUrl)URL.revokeObjectURL(waifuUrl);setWaifuUrl(null);setWaifuFlip(false);}} disabled={busy}><Trash2 size={14} aria-hidden="true"/> Hapus</button></div></>}
-            </div>
-          </details>
+          <div className="tool-tabs" role="tablist" aria-label="Alat kamera">
+            <button role="tab" id="tab-filter" aria-selected={toolTab === "filter"} aria-controls="panel-tool" className={toolTab === "filter" ? "tool-tab on" : "tool-tab"} onClick={() => setToolTab("filter")} data-testid="tab-filter">Filter wajah{arFilter !== "none" ? <i className="tab-dot" aria-label="aktif"/> : null}</button>
+            <button role="tab" id="tab-char" aria-selected={toolTab === "char"} aria-controls="panel-tool" className={toolTab === "char" ? "tool-tab on" : "tool-tab"} onClick={() => setToolTab("char")} data-testid="tab-char">Karakter sendiri{waifuUrl ? <i className="tab-dot" aria-label="aktif"/> : null}</button>
+          </div>
+          <div id="panel-tool" role="tabpanel" aria-labelledby={toolTab === "filter" ? "tab-filter" : "tab-char"} className="tool-panel">
+            {toolTab === "filter"
+              ? <ArFilterPanel value={arFilter} onChange={setArFilter} intensity={intensity} onIntensity={setIntensity} busy={busy}/>
+              : <CharacterPanel url={waifuUrl} name={waifuName} size={waifuSize} rotation={waifuRotation} flip={waifuFlip} busy={busy} inputRef={stickerInputRef}
+                  onFile={loadImageFile} onSize={setWaifuSize} onRotation={setWaifuRotation} onFlip={() => setWaifuFlip(f => !f)} onReset={resetWaifu}
+                  onRemove={() => { if (waifuUrl) URL.revokeObjectURL(waifuUrl); setWaifuUrl(null); setWaifuFlip(false); }}/>}
+          </div>
         </div>
       </div>
       <ThemeDrawer open={themeOpen} onClose={() => setThemeOpen(false)} look={look} onLook={setLook} frame={frameId} onFrame={setFrameId} mood={mood} onMood={setMood} photos={stripPhotos} disabled={busy}/>
