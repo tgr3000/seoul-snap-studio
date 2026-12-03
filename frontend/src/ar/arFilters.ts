@@ -1,7 +1,8 @@
 import type { FacePose, Pt, KeyName } from "./faceTracker";
 
 export type ArFilterId = "neko" | "usagi" | "sakura" | "kawaii" | "magical" | "eyes" | "shinobi" | "kitsune" | "cyber" | "samurai" | "demon";
-export type ArGroup = "kawaii" | "modes";
+/** featured = enam filter utama Hoshi Studio; more = koleksi tambahan. */
+export type ArGroup = "featured" | "more";
 
 /** Satu lapisan aksesori. Semua angka relatif terhadap kepala, jadi aksesori otomatis ikut skala/rotasi/gerak kepala. */
 export type ArAnchor = KeyName | "eyes" | "head";
@@ -23,36 +24,31 @@ export type ArFilterDef = { id: ArFilterId; name: string; group: ArGroup; thumb:
 
 const L = (l: ArLayer) => l;
 export const AR_FILTERS: ArFilterDef[] = [
-  { id: "neko", name: "Neko-chan", group: "kawaii", thumb: "neko-ears", assets: ["neko-ears"] },
-  { id: "usagi", name: "Usagi", group: "kawaii", thumb: "usagi-ears", assets: ["usagi-ears"] },
-  { id: "sakura", name: "Sakura", group: "kawaii", thumb: "sakura-crown", assets: ["sakura-crown"] },
-  { id: "kawaii", name: "Kawaii", group: "kawaii", thumb: "blush", assets: ["blush", "sparkle"] },
-  { id: "eyes", name: "Anime Eyes", group: "kawaii", thumb: "anime-eye", assets: ["anime-eye"] },
-  // ---- Anime Modes: berbasis konfigurasi layer (tambah/ubah aksesori cukup edit data di bawah) ----
-  { id: "shinobi", name: "Shinobi", group: "modes", thumb: "headband", assets: [], layers: [
-    L({ asset: "chakra-aura", anchor: "head", scale: 2.45, layer: 0, opacity: .85, blend: "lighter", anim: "spin" }),
-    L({ asset: "ninja-mask", anchor: "mouth", dy: -.02, scale: .9, ay: .5, layer: 1 }),
-    L({ asset: "headband", anchor: "forehead", dy: .2, scale: 1.12, layer: 2 }),
-    L({ asset: "eye-ring", anchor: "irisA", scale: .3, layer: 3, opacity: .9, blend: "lighter", pair: true, blink: true })] },
-  { id: "kitsune", name: "Kitsune", group: "modes", thumb: "fox-ears", assets: [], layers: [
-    L({ asset: "spirit-aura", anchor: "head", scale: 2.45, layer: 0, opacity: .85, blend: "lighter", anim: "pulse" }),
-    L({ asset: "whisker-marks", anchor: "cheekA", dx: .1, dy: .02, scale: .3, layer: 1, pair: true }),
-    L({ asset: "fox-ears", anchor: "top", dy: .22, scale: 1.18, ay: .92, layer: 2 }),
-    L({ asset: "kitsune-mask", anchor: "top", dx: .52, dy: -.1, scale: .46, rotation: 16, layer: 3, pair: true }),
-    L({ asset: "hitodama", anchor: "head", dx: 1.12, dy: .28, scale: .2, layer: 4, blend: "lighter", pair: true, anim: "float" }),
-    L({ asset: "hitodama", anchor: "head", dx: .95, dy: -.62, scale: .14, layer: 4, blend: "lighter", pair: true, anim: "flicker" })] },
-  { id: "magical", name: "Magical Girl", group: "modes", thumb: "tiara", assets: ["tiara", "star", "sparkle", "magic-glow"] },
-  { id: "cyber", name: "Cyber Anime", group: "modes", thumb: "neon-glasses", assets: [], layers: [
-    L({ asset: "holo-ring", anchor: "top", dy: .55, scale: 1.4, layer: 0, opacity: .9, blend: "lighter", anim: "float" }),
+  // ---- Pilihan utama ----
+  { id: "kawaii", name: "Kawaii Blush", group: "featured", thumb: "blush", assets: ["blush", "sparkle"] },
+  { id: "neko", name: "Cat Ears", group: "featured", thumb: "neko-ears", assets: ["neko-ears"] },
+  { id: "eyes", name: "Anime Eyes", group: "featured", thumb: "anime-eye", assets: ["anime-eye"] },
+  { id: "magical", name: "Magical Sparkle", group: "featured", thumb: "tiara", assets: ["tiara", "star", "sparkle"] },
+  { id: "cyber", name: "Cyber Glasses", group: "featured", thumb: "neon-glasses", assets: [], layers: [
     L({ asset: "cyber-mark", anchor: "cheekA", dx: .12, dy: .06, scale: .24, layer: 1, opacity: .9, blend: "lighter", pair: true }),
     L({ asset: "visor", anchor: "forehead", dy: .3, scale: 1.2, layer: 2 }),
     L({ asset: "neon-glasses", anchor: "eyes", scale: .9, layer: 3 })] },
-  { id: "samurai", name: "Samurai", group: "modes", thumb: "kabuto-crest", assets: [], layers: [
+  { id: "shinobi", name: "Shinobi", group: "featured", thumb: "headband", assets: [], layers: [
+    L({ asset: "ninja-mask", anchor: "mouth", dy: -.02, scale: .9, ay: .5, layer: 1 }),
+    L({ asset: "headband", anchor: "forehead", dy: .2, scale: 1.12, layer: 2 }),
+    L({ asset: "eye-ring", anchor: "irisA", scale: .3, layer: 3, opacity: .9, blend: "lighter", pair: true, blink: true })] },
+  // ---- Koleksi tambahan (tanpa lingkaran aura besar di sekeliling kepala) ----
+  { id: "usagi", name: "Usagi", group: "more", thumb: "usagi-ears", assets: ["usagi-ears"] },
+  { id: "sakura", name: "Sakura", group: "more", thumb: "sakura-crown", assets: ["sakura-crown"] },
+  { id: "kitsune", name: "Kitsune", group: "more", thumb: "fox-ears", assets: [], layers: [
+    L({ asset: "whisker-marks", anchor: "cheekA", dx: .1, dy: .02, scale: .3, layer: 1, pair: true }),
+    L({ asset: "fox-ears", anchor: "top", dy: .22, scale: 1.18, ay: .92, layer: 2 }),
+    L({ asset: "kitsune-mask", anchor: "top", dx: .52, dy: -.1, scale: .46, rotation: 16, layer: 3, pair: true })] },
+  { id: "samurai", name: "Samurai", group: "more", thumb: "kabuto-crest", assets: [], layers: [
     L({ asset: "kabuto-helmet", anchor: "forehead", dy: .08, scale: 1.6, ay: .86, layer: 1 }),
     L({ asset: "kabuto-crest", anchor: "forehead", dy: .7, scale: .66, ay: .9, layer: 2 }),
     L({ asset: "war-paint", anchor: "cheekA", dx: .1, dy: .02, scale: .28, layer: 3, opacity: .92, pair: true })] },
-  { id: "demon", name: "Demon", group: "modes", thumb: "demon-horn", assets: [], layers: [
-    L({ asset: "dark-aura", anchor: "head", scale: 2.5, layer: 0, opacity: .9, anim: "pulse" }),
+  { id: "demon", name: "Demon", group: "more", thumb: "demon-horn", assets: [], layers: [
     L({ asset: "demon-marks", anchor: "cheekA", dx: .1, dy: .04, scale: .24, layer: 1, opacity: .92, pair: true }),
     L({ asset: "demon-horn", anchor: "top", dx: .42, dy: .1, scale: .36, rotation: 14, ax: .3, ay: .95, layer: 2, pair: true }),
     L({ asset: "demon-eye", anchor: "irisA", scale: .28, layer: 3, opacity: .9, pair: true, blink: true })] }
@@ -93,13 +89,16 @@ function geometry(pose: FacePose, W: number, H: number): Geo {
 /** Titik pada kerangka kepala: dari anchor, a satuan-S ke kanan kepala, b satuan-S ke atas kepala. */
 const at = (g: Geo, o: Pt, a: number, b: number): Pt => [o[0] + (g.r[0] * a + g.u[0] * b) * g.S, o[1] + (g.r[1] * a + g.u[1] * b) * g.S];
 
+/** Intensitas filter 0..1 (opasitas semua aksesori). Diatur oleh drawArFilter. */
+let gain = 1;
+
 function place(ctx: CanvasRenderingContext2D, name: string, p: Pt, w: number, rot: number, o: { ax?: number; ay?: number; flip?: boolean; sy?: number; alpha?: number; blend?: GlobalCompositeOperation } = {}) {
   const img = loaded.get(name); if (!img) return;
   const h = w * img.naturalHeight / img.naturalWidth;
   ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(rot);
   if (o.flip) ctx.scale(-1, 1);
   if (o.sy !== undefined) ctx.scale(1, o.sy);
-  ctx.globalAlpha = o.alpha ?? 1; if (o.blend) ctx.globalCompositeOperation = o.blend;
+  ctx.globalAlpha = Math.min(1, Math.max(0, (o.alpha ?? 1) * gain)); if (o.blend) ctx.globalCompositeOperation = o.blend;
   ctx.drawImage(img, -(o.ax ?? .5) * w, -(o.ay ?? .5) * h, w, h);
   ctx.restore();
 }
@@ -138,8 +137,9 @@ function drawLayers(ctx: CanvasRenderingContext2D, g: Geo, layers: ArLayer[], t:
   });
 }
 
-/** Menggambar filter di kanvas (preview maupun hasil foto memakai fungsi yang sama). pose = koordinat tampilan ternormalisasi. */
-export function drawArFilter(ctx: CanvasRenderingContext2D, id: ArFilterId, pose: FacePose, W: number, H: number, t: number) {
+/** Menggambar filter untuk SATU wajah (preview maupun hasil foto memakai fungsi yang sama). pose = koordinat tampilan ternormalisasi. */
+export function drawArFilter(ctx: CanvasRenderingContext2D, id: ArFilterId, pose: FacePose, W: number, H: number, t: number, intensity = 1) {
+  gain = intensity;
   const g = geometry(pose, W, H); const top = g.px("top");
   const def = AR_FILTERS.find(f => f.id === id);
   if (def?.layers) { drawLayers(ctx, g, def.layers, t); return; }
@@ -152,7 +152,6 @@ export function drawArFilter(ctx: CanvasRenderingContext2D, id: ArFilterId, pose
       sparkles(ctx, g, t, [[-.82, .12, .34, "sparkle"], [.86, .3, .42, "sparkle"], [-.66, -.5, .28, "sparkle"], [.7, -.58, .34, "sparkle"], [.05, 1.25, .32, "sparkle"]]);
       break;
     case "magical":
-      place(ctx, "magic-glow", mid(g.px("top"), g.px("chin")), g.S * 2.4, 0, { alpha: .75 + .15 * Math.sin(t * 2), blend: "lighter" }); // glow di sekeliling kepala (tengah transparan)
       place(ctx, "tiara", at(g, top, 0, .16), g.S * .86, g.roll, { ay: .9 });
       sparkles(ctx, g, t, [[-.98, .7, .3, "star"], [1.0, .62, .28, "star"], [-.84, -.2, .38, "sparkle"], [.9, -.1, .34, "sparkle"], [-.35, 1.3, .3, "sparkle"], [.5, 1.22, .24, "star"], [0, 1.58, .3, "sparkle"]]);
       break;
@@ -167,4 +166,9 @@ export function drawArFilter(ctx: CanvasRenderingContext2D, id: ArFilterId, pose
       break;
     }
   }
+}
+
+/** Gambar filter pada SEMUA wajah yang terlacak. Tiap wajah memakai landmark-nya sendiri. */
+export function drawArFilters(ctx: CanvasRenderingContext2D, id: ArFilterId, faces: { pose: FacePose }[], W: number, H: number, t: number, intensity = 1) {
+  for (const f of faces) drawArFilter(ctx, id, f.pose, W, H, t, intensity);
 }

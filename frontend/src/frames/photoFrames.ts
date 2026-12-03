@@ -175,7 +175,7 @@ function drawPhoto(ctx: Ctx, img: Img | null | undefined, i: number) {
     const { w, h } = imgSize(img); const s = Math.max(r.w / w, r.h / h), sw = r.w / s, sh = r.h / s;
     ctx.imageSmoothingQuality = "high"; ctx.drawImage(img, (w - sw) / 2, (h - sh) / 2, sw, sh, r.x, r.y, r.w, r.h);
   } else { // slot kosong
-    ctx.fillStyle = "#eee9ff"; ctx.fillRect(r.x, r.y, r.w, r.h); ctx.fillStyle = "rgba(160,140,220,.55)"; sparkle(ctx, r.x + r.w / 2, r.y + r.h / 2, 46); ctx.fill();
+    ctx.fillStyle = "#E6DDCB"; ctx.fillRect(r.x, r.y, r.w, r.h); ctx.fillStyle = "rgba(31,27,22,.22)"; sparkle(ctx, r.x + r.w / 2, r.y + r.h / 2, 46); ctx.fill();
   }
   ctx.restore();
 }

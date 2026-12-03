@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Check, ChevronRight, Download, Heart, ImagePlus, LoaderCircle, RefreshCw, Sparkles, X, Upload, Wand2, Lock, Clock, XCircle, FlipHorizontal, Move, Trash2, Ban, Mail } from "lucide-react";
+import { Camera, Check, ChevronRight, Download, Heart, ImagePlus, LoaderCircle, RefreshCw, Sparkles, Upload, Wand2, Lock, Clock, XCircle, FlipHorizontal, Move, Trash2, Mail, Palette, VideoOff } from "lucide-react";
 import { StripCanvas } from "./frames/StripCanvas";
 import { ALL_FRAMES, FRAMES, STRIP_H, STRIP_W, renderStrip, type FrameId } from "./frames/photoFrames";
-import { CollectionPicker } from "./collection/CollectionPicker";
+import { ThemeDrawer } from "./collection/ThemeDrawer";
+import { ArFilterPanel } from "./ar/ArFilterPanel";
 import { lookedPhoto, processLook } from "./collection/looks";
-import type { LookId, MoodId } from "./collection/catalog";
-import { getFaceTracker, type FaceTracker, type FacePose } from "./ar/faceTracker";
-import { AR_FILTERS, assetUrl, drawArFilter, loadFilterAssets, type ArFilterId } from "./ar/arFilters";
+import { lookName, frameName, type LookId, type MoodId } from "./collection/catalog";
+import { getFaceTracker, type FaceTracker, type TrackedFace } from "./ar/faceTracker";
+import { AR_FILTERS, drawArFilters, loadFilterAssets, type ArFilterId } from "./ar/arFilters";
 
 const API = import.meta.env.VITE_API_BASE || "http://localhost:3001/api";
 type Shot = { blob: Blob; url: string };
@@ -142,7 +143,16 @@ function PaymentStatusCard({ status, reason, checking, error, canRefresh, onRefr
   </div>;
 }
 
+/** Lebar photostrip di panel hasil: pada desktop menyesuaikan tinggi layar supaya tombol checkout tetap terlihat tanpa scroll. */
+function useStripWidth() {
+  const calc = () => window.innerWidth <= 960 ? 170 : Math.round(Math.min(176, Math.max(120, (window.innerHeight - 400) / 3)));
+  const [w, setW] = useState(calc);
+  useEffect(() => { const on = () => setW(calc()); window.addEventListener("resize", on); return () => window.removeEventListener("resize", on); }, []);
+  return w;
+}
+
 export default function App() {
+  const stripW = useStripWidth();
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const stickerInputRef = useRef<HTMLInputElement>(null);
@@ -177,10 +187,17 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const arCanvasRef = useRef<HTMLCanvasElement>(null);
   const trackerRef = useRef<FaceTracker | null>(null);
+  const intensityRef = useRef(100);
   const [arFilter, setArFilter] = useState<ArFilterId | "none">("none");
-  const [arTab, setArTab] = useState<"modes" | "kawaii">("modes");
   const [arStatus, setArStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
-  const [faceFound, setFaceFound] = useState(false);
+  const [faceCount, setFaceCount] = useState(0);
+  const [intensity, setIntensityState] = useState(100); // persen; opasitas aksesori AR
+  const setIntensity = (v: number) => { intensityRef.current = v; setIntensityState(v); };
+  type CamState = "idle" | "requesting" | "on" | "denied" | "unavailable" | "inuse" | "unsupported";
+  const [camState, setCamState] = useState<CamState>("idle");
+  const [shotNo, setShotNo] = useState(0); // foto yang sedang disiapkan saat capture (1..4), 0 = tidak sedang capture
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null); // umpan balik singkat (mis. unduhan berhasil)
   const [frameId, setFrameId] = useState<FrameId>("basic");
   const [photoImgs, setPhotoImgs] = useState<HTMLImageElement[]>([]);
   // Koleksi tema: filter foto (look) dan frame dipilih terpisah. Look diterapkan ke salinan canvas; foto asli (blob) tidak berubah.
@@ -217,12 +234,14 @@ export default function App() {
     return () => { cancelled = true; };
   }, [arFilter]);
 
-  // Loop tracking + render overlay pada preview. Deteksi diatur adaptif (16–66 ms) agar kamera tetap lancar.
+  // Loop tracking + render overlay pada preview. Semua wajah dilacak (id tetap per orang) dan masing-masing digambari filter.
+  // Deteksi diatur adaptif (16–66 ms) agar kamera tetap lancar.
   useEffect(() => {
     const canvas = arCanvasRef.current; const tracker = trackerRef.current;
-    if (page !== "studio" || arFilter === "none" || arStatus !== "ready" || !canvas || !tracker) { setFaceFound(false); return; }
+    if (page !== "studio" || arFilter === "none" || arStatus !== "ready" || !canvas || !tracker) { setFaceCount(0); return; }
     const ctx = canvas.getContext("2d"); if (!ctx) return;
-    let raf = 0, lastVideoTime = -1, lastDetectAt = 0, avgMs = 20, lastSeen = 0, found = false; let pose: FacePose | null = null;
+    let raf = 0, lastVideoTime = -1, lastDetectAt = 0, avgMs = 20, count = 0; let faces: TrackedFace[] = [];
+    tracker.reset();
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const dpr = window.devicePixelRatio || 1; const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
@@ -231,16 +250,16 @@ export default function App() {
       if (video && streamOn && video.readyState >= 2 && video.videoWidth > 0 && video.currentTime !== lastVideoTime && now - lastDetectAt >= Math.min(66, Math.max(16, avgMs * 1.1))) {
         lastVideoTime = video.currentTime; lastDetectAt = now;
         const { sx, sy, sw, sh } = coverCrop(video.videoWidth, video.videoHeight, PHOTO_ASPECT);
-        const raw = tracker.detect(video, { vw: video.videoWidth, vh: video.videoHeight, sx, sy, sw, sh }, now);
+        const raws = tracker.detect(video, { vw: video.videoWidth, vh: video.videoHeight, sx, sy, sw, sh }, now);
         avgMs = avgMs * 0.8 + (performance.now() - now) * 0.2;
-        if (raw) { pose = tracker.smooth(raw, now); lastSeen = now; } else if (now - lastSeen > 300) pose = null;
-        if (found !== !!pose) { found = !!pose; setFaceFound(found); }
+        faces = tracker.track(raws, now); // wajah yang hilang > 0,26 dtk dibuang -> filternya ikut hilang
+        if (count !== faces.length) { count = faces.length; setFaceCount(count); }
       }
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (pose && streamOn) drawArFilter(ctx, arFilter, pose, canvas.width, canvas.height, now / 1000);
+      if (faces.length && streamOn) drawArFilters(ctx, arFilter, faces, canvas.width, canvas.height, now / 1000, intensityRef.current / 100);
     };
     raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); ctx.clearRect(0, 0, canvas.width, canvas.height); setFaceFound(false); };
+    return () => { cancelAnimationFrame(raf); ctx.clearRect(0, 0, canvas.width, canvas.height); setFaceCount(0); };
   }, [page, arFilter, arStatus, streamOn]);
 
   // Ambil status pembayaran dari backend saat membuka halaman pembayaran/status.
@@ -331,13 +350,27 @@ export default function App() {
   }
   function resetWaifu() { setWaifuX(76); setWaifuY(62); setWaifuSize(26); setWaifuRotation(0); setWaifuFlip(false); }
 
+  function stopCamera() {
+    streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setStreamOn(false); setCamState("idle"); setMessage("Kamera dimatikan.");
+  }
+
   async function startCamera() {
+    if (!navigator.mediaDevices?.getUserMedia) { setCamState("unsupported"); setMessage("Browser ini tidak mendukung kamera, atau halaman tidak dibuka lewat HTTPS."); return; }
+    setCamState("requesting"); setMessage("Menunggu izin kamera dari browser…");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
       streamRef.current = stream;
       if (videoRef.current) videoRef.current.srcObject = stream;
-      setStreamOn(true); setMessage("Kamera siap. Yuk ambil empat cut-mu!");
-    } catch { setMessage("Akses kamera diblokir. Izinkan kamera di pengaturan browser, lalu coba lagi."); }
+      stream.getVideoTracks()[0]?.addEventListener("ended", () => { streamRef.current = null; setStreamOn(false); setCamState("unavailable"); setMessage("Kamera terputus. Hubungkan kembali lalu aktifkan lagi."); });
+      setStreamOn(true); setCamState("on"); setMessage("Kamera siap. Tekan Ambil 4 Foto.");
+    } catch (e) {
+      const name = e instanceof DOMException ? e.name : "";
+      if (name === "NotAllowedError" || name === "SecurityError") { setCamState("denied"); setMessage("Izin kamera ditolak. Klik ikon kamera di address bar, pilih Izinkan, lalu coba lagi."); }
+      else if (name === "NotReadableError" || name === "AbortError") { setCamState("inuse"); setMessage("Kamera sedang dipakai aplikasi lain. Tutup aplikasi itu lalu coba lagi."); }
+      else { setCamState("unavailable"); setMessage("Kamera tidak ditemukan. Sambungkan kamera lalu coba lagi."); }
+    }
   }
 
   function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -350,6 +383,7 @@ export default function App() {
     try {
       const waifuImg = waifuUrl ? await loadImage(waifuUrl) : null;
       for (let i = 0; i < 4; i++) {
+        setShotNo(i + 1);
         for (let n = 3; n >= 1; n--) { setCountdown(n); await new Promise(r => setTimeout(r, 850)); }
         setCountdown(0); await new Promise(r => setTimeout(r, 250));
         const video = videoRef.current; if (!video || video.videoWidth === 0) throw new Error("Kamera belum siap");
@@ -362,17 +396,18 @@ export default function App() {
         // Anime AR filter: deteksi pada frame yang sama dengan yang baru digambar, lalu gambar di atasnya (tanpa filter warna).
         if (arFilter !== "none" && arStatus === "ready" && trackerRef.current) {
           const nowMs = performance.now();
-          const pose = trackerRef.current.detect(video, { vw: video.videoWidth, vh: video.videoHeight, sx, sy, sw, sh }, nowMs) ?? trackerRef.current.recent(nowMs, 600);
-          if (pose) drawArFilter(ctx, arFilter, pose, canvas.width, canvas.height, nowMs / 1000);
+          const raws = trackerRef.current.detect(video, { vw: video.videoWidth, vh: video.videoHeight, sx, sy, sw, sh }, nowMs);
+          const faces = raws.length ? trackerRef.current.track(raws, nowMs) : trackerRef.current.recent(nowMs, 600); // semua wajah, bukan hanya satu
+          if (faces.length) drawArFilters(ctx, arFilter, faces, canvas.width, canvas.height, nowMs / 1000, intensity / 100);
         }
         if (waifuImg) drawWaifu(ctx, waifuImg, canvas.width, canvas.height, { x: waifuX, y: waifuY, size: waifuSize, rotation: waifuRotation, flip: waifuFlip });
         const blob = await canvasBlob(canvas);
         captured.push({ blob, url: URL.createObjectURL(blob) }); setShots([...captured]);
         setCountdown(null); if (i < 3) await new Promise(r => setTimeout(r, 900));
       }
-      setMessage("Empat cut berhasil diambil! Lanjut Checkout ya ♡");
+      setMessage("Empat foto berhasil diambil. Lanjut ke Checkout.");
     } catch (e) { setMessage(e instanceof Error ? e.message : "Gagal mengambil foto"); }
-    finally { setCountdown(null); setBusy(false); }
+    finally { setCountdown(null); setShotNo(0); setBusy(false); }
   }
 
   async function createSessionAndUpload() {
@@ -407,6 +442,7 @@ export default function App() {
     if (!shots.length || payStatus !== "APPROVED") return;
     const canvas = await renderFinalCanvas();
     const a = document.createElement("a"); a.download = `hoshi-studio-${frameId}${look === "none" ? "" : "-" + look}-${Date.now()}.png`; a.href = canvas.toDataURL("image/png"); a.click();
+    setNotice("Photostrip tersimpan di folder Unduhan."); setTimeout(() => setNotice(null), 5000);
   }
 
   async function sendEmail() {
@@ -439,44 +475,75 @@ export default function App() {
     {page === "home" && <><section className="hero"><div className="hero-copy"><p className="eyebrow"><span className="eyebrow-dot"/> PHOTOBOOTH ANIME · HOSHI STUDIO</p><h1>Abadikan momen,<br/><i>bersinar bersama bintang.</i></h1><p className="hero-text">Photobooth bernuansa anime Jepang di bawah langit malam penuh bintang dan sakura. Ambil 4 foto, pilih filter, lalu hadirkan karakter favoritmu.</p><div className="hero-tags"><span>♡ 4 CUT FOTO</span><span>✦ FILTER LEMBUT</span><span>✿ TAMBAH WAIFU</span></div><div className="hero-cta-row"><button className="btn-primary home-cta" onClick={() => setPage("studio")}>Mulai Foto <ChevronRight size={17}/></button><span className="hero-price">Hanya <strong>Rp15.000</strong> / sesi</span></div></div>
       <div className="hero-art" aria-hidden="true"><div className="hero-sun"/><HeroStrip/><span className="hero-stamp">星<small>HOSHI</small></span><span className="hero-vert">四コマ · 4 CUT</span></div></section>
       <section className="feature-row" aria-label="Cara kerja"><article className="feature-card"><span className="feature-icon"><Camera size={22}/></span><span className="feature-step">LANGKAH 01</span><h3>Ambil 4 foto</h3><p>Nyalakan kamera, countdown berjalan otomatis, dan empat cut langsung siap.</p></article><article className="feature-card"><span className="feature-icon"><Wand2 size={22}/></span><span className="feature-step">LANGKAH 02</span><h3>Percantik gaya anime</h3><p>Pilih filter lembut, coba filter AR anime yang mengikuti wajahmu, lalu tambahkan waifu favoritmu dan atur posisinya dengan sekali seret.</p></article><article className="feature-card"><span className="feature-icon"><Heart size={22}/></span><span className="feature-step">LANGKAH 03</span><h3>Simpan &amp; bayar mudah</h3><p>Bayar lewat QRIS, lalu unduh photostrip-mu sebagai kenang-kenangan.</p></article></section></>}
-    {page === "studio" && <section className="studio-card"><div className="section-heading"><div><p className="eyebrow">PHOTOBOOTH</p><h2>Ayo ambil <i>four cut</i></h2></div><span className="step-label">01 — STUDIO</span></div>
-      <div className="studio-grid"><div className="camera-wrap"><div className="camera-top"><span><i className="live-dot"/> PREVIEW KAMERA</span><span>{streamOn ? "● LIVE" : "○ OFFLINE"}</span></div>
-        <div className="video-stage" ref={stageRef}><video ref={videoRef} autoPlay playsInline muted className={streamOn ? "video-on" : "video-off"} style={{ filter: filters[filter] }}/>{!streamOn && <div className="camera-placeholder"><div className="camera-icon"><Camera size={30}/></div><strong>Momen kameramu</strong><span>Izinkan akses kamera untuk mulai</span></div>}
-          {arFilter !== "none" && <canvas ref={arCanvasRef} className="ar-overlay" aria-hidden="true"/>}
-          {waifuUrl && <img className={dragging ? "waifu-overlay dragging" : busy ? "waifu-overlay locked" : "waifu-overlay"} src={waifuUrl} alt={`Karakter ${waifuName}. Seret atau gunakan tombol panah untuk memindahkan`} draggable={false} tabIndex={0} data-testid="waifu-overlay" style={{ left: `${waifuX}%`, top: `${waifuY}%`, width: `${waifuSize}%`, transform: `translate(-50%,-50%) rotate(${waifuRotation}deg) scaleX(${waifuFlip ? -1 : 1})` }} onPointerDown={waifuPointerDown} onPointerMove={waifuPointerMove} onPointerUp={waifuPointerEnd} onPointerCancel={waifuPointerEnd} onKeyDown={waifuKeyDown}/>}
-          {countdown !== null && <div className="countdown">{countdown === 0 ? "♡" : countdown}</div>}</div>
-        <div className="camera-actions">{!streamOn ? <button className="btn-primary" onClick={startCamera}><Camera size={17}/> Aktifkan kamera</button> : <button className="btn-primary" onClick={takeFour} disabled={busy || shots.length > 0}><Camera size={17}/>{busy ? "Mengambil foto..." : "Ambil 4 Foto"}</button>}{streamOn && <button className="btn-icon" onClick={()=>{streamRef.current?.getTracks().forEach(t=>t.stop());streamRef.current=null;setStreamOn(false);}} aria-label="Matikan kamera" disabled={busy}><X size={17}/></button>}</div>
-        <div className="ar-picker"><div className="ar-picker-head"><strong><Sparkles size={16}/> ANIME AR FILTERS</strong>
-          <span className="ar-status" role="status">{arStatus === "loading" ? <><LoaderCircle className="spin" size={13}/> Memuat pendeteksi wajah…</> : arFilter === "none" ? "Pilih filter untuk mencoba" : !streamOn ? "Aktifkan kamera untuk melihat filter" : faceFound ? "✓ Wajah terdeteksi" : "Hadapkan wajahmu ke kamera"}</span></div>
-          <div className="ar-tabs" role="tablist" aria-label="Kategori AR filter">
-            <button role="tab" aria-selected={arTab === "modes"} className={arTab === "modes" ? "ar-tab active" : "ar-tab"} onClick={() => setArTab("modes")} data-testid="ar-tab-modes">Anime Modes</button>
-            <button role="tab" aria-selected={arTab === "kawaii"} className={arTab === "kawaii" ? "ar-tab active" : "ar-tab"} onClick={() => setArTab("kawaii")} data-testid="ar-tab-kawaii">Kawaii</button>
-            <button className="ar-reset" onClick={() => setArFilter("none")} disabled={busy || arFilter === "none"} data-testid="ar-reset"><RefreshCw size={12}/> Reset AR</button>
+    {page === "studio" && <section className="studio" aria-labelledby="studio-title">
+      <header className="studio-head"><h2 id="studio-title">Photobooth</h2><p>Ambil empat foto, pilih frame, lalu lanjut ke checkout.</p></header>
+      <div className="booth">
+        <div className="booth-stage">
+          <div className="video-stage" ref={stageRef}>
+            <video ref={videoRef} autoPlay playsInline muted className={streamOn ? "video-on" : "video-off"} style={{ filter: filters[filter] }}/>
+            {!streamOn && <div className="camera-placeholder" role={camState === "idle" || camState === "requesting" ? undefined : "alert"}>
+              {camState === "requesting" ? <LoaderCircle className="spin" size={30} aria-hidden="true"/> : camState === "idle" ? <Camera size={30} aria-hidden="true"/> : <VideoOff size={30} aria-hidden="true"/>}
+              <strong>{camState === "idle" ? "Kamera belum aktif" : camState === "requesting" ? "Menunggu izin kamera" : camState === "denied" ? "Izin kamera ditolak" : camState === "inuse" ? "Kamera sedang dipakai" : camState === "unsupported" ? "Kamera tidak didukung" : "Kamera tidak ditemukan"}</strong>
+              <span>{camState === "idle" ? "Tekan Aktifkan kamera, lalu pilih Izinkan di browser." : camState === "requesting" ? "Pilih Izinkan pada jendela izin browser." : message}</span>
+            </div>}
+            {arFilter !== "none" && <canvas ref={arCanvasRef} className="ar-overlay" aria-hidden="true"/>}
+            {waifuUrl && <img className={dragging ? "waifu-overlay dragging" : busy ? "waifu-overlay locked" : "waifu-overlay"} src={waifuUrl} alt={`Karakter ${waifuName}. Seret atau gunakan tombol panah untuk memindahkan`} draggable={false} tabIndex={0} data-testid="waifu-overlay" style={{ left: `${waifuX}%`, top: `${waifuY}%`, width: `${waifuSize}%`, transform: `translate(-50%,-50%) rotate(${waifuRotation}deg) scaleX(${waifuFlip ? -1 : 1})` }} onPointerDown={waifuPointerDown} onPointerMove={waifuPointerMove} onPointerUp={waifuPointerEnd} onPointerCancel={waifuPointerEnd} onKeyDown={waifuKeyDown}/>}
+            <span className="stage-chip"><i className={streamOn ? "dot live" : "dot"} aria-hidden="true"/>{busy && shotNo ? `Foto ${shotNo} dari 4` : streamOn ? "Kamera aktif" : "Kamera mati"}</span>
+            {countdown !== null && <div className="countdown" aria-hidden="true">{countdown === 0 ? "✓" : countdown}</div>}
           </div>
-          <div className="ar-options" role="group" aria-label="Pilih Anime AR Filter">
-            <button className={arFilter === "none" ? "ar-chip active" : "ar-chip"} aria-pressed={arFilter === "none"} onClick={() => setArFilter("none")} disabled={busy}><span className="ar-thumb none"><Ban size={20}/></span><span>None</span></button>
-            {AR_FILTERS.filter(f => f.group === arTab).map(f => <button key={f.id} className={arFilter === f.id ? "ar-chip active" : "ar-chip"} aria-pressed={arFilter === f.id} onClick={() => setArFilter(f.id)} disabled={busy} data-testid={`ar-${f.id}`}><span className="ar-thumb"><img src={assetUrl(f.thumb)} alt="" draggable={false}/></span><span>{f.name}</span></button>)}
-          </div></div>
-        <p className="message-line" role="status">{message}</p>
-        <div className="waifu-panel"><div className="waifu-panel-head"><strong><Wand2 size={16}/> KARAKTER / WAIFU</strong>
-          <input ref={stickerInputRef} type="file" accept="image/png,image/webp,image/jpeg" hidden onChange={e=>{e.target.files?.[0]&&loadImageFile(e.target.files[0]);e.target.value="";}}/>
-          <button className="btn-secondary small" onClick={()=>stickerInputRef.current?.click()} disabled={busy}><Upload size={14}/>{waifuUrl?"Ganti":"Unggah karakter"}</button></div>
-          {!waifuUrl ? <p className="tip">Unggah PNG transparan (karakter anime, stiker, atau maskot). Setelah itu seret langsung di preview kamera untuk mengatur posisinya.</p> : <>
-            <p className="waifu-hint"><Move size={14}/><span>Seret <strong>{waifuName}</strong> di preview, atau fokus lalu pakai tombol panah.</span></p>
-            <div className="waifu-controls"><label>Ukuran<input type="range" min="8" max="60" value={waifuSize} disabled={busy} onChange={e=>setWaifuSize(+e.target.value)}/><output>{waifuSize}%</output></label>
-              <label>Rotasi<input type="range" min="-90" max="90" value={waifuRotation} disabled={busy} onChange={e=>setWaifuRotation(+e.target.value)}/><output>{waifuRotation}°</output></label></div>
-            <div className="waifu-buttons"><button className={waifuFlip ? "btn-secondary small active" : "btn-secondary small"} aria-pressed={waifuFlip} onClick={()=>setWaifuFlip(f=>!f)} disabled={busy}><FlipHorizontal size={14}/> Balik horizontal</button><button className="btn-secondary small" onClick={resetWaifu} disabled={busy}><RefreshCw size={14}/> Reset</button><button className="btn-secondary small" onClick={()=>{if(waifuUrl)URL.revokeObjectURL(waifuUrl);setWaifuUrl(null);setWaifuFlip(false);}} disabled={busy}><Trash2 size={14}/> Hapus</button></div></>}
-        </div></div>
-      <div className="editor-panel"><div className="panel-title"><span>POTRET BINTANGMU</span><Heart size={16}/></div><StripCanvas className="strip-canvas" frame={frameId} photos={stripPhotos} width={200} label={`Pratinjau photostrip frame ${ALL_FRAMES.find(f => f.id === frameId)?.name}, ${shots.length} dari 4 foto`}/>
-        <div className="frame-label">PILIH FRAME</div>
-        <div className="frame-options" role="group" aria-label="Pilih frame photostrip">{FRAMES.map(f => <button key={f.id} className={frameId === f.id ? "frame-chip active" : "frame-chip"} aria-pressed={frameId === f.id} onClick={() => setFrameId(f.id)} data-testid={`frame-${f.id}`}><StripCanvas className="frame-thumb" frame={f.id} photos={stripPhotos} width={36}/><span>{f.name}</span></button>)}</div>
-        <div className="filter-label">FILTER WARNA KAMERA</div><div className="filter-options">{(Object.keys(filters) as FilterName[]).map(f=><button key={f} className={filter===f?"filter-chip active":"filter-chip"} onClick={()=>setFilter(f)} disabled={busy}>{f}</button>)}</div>
-        <div className="editor-actions"><button className="btn-secondary" onClick={reset} disabled={!shots.length||busy}><RefreshCw size={15}/> Ulangi semua</button><button className="btn-outline" onClick={downloadStrip} disabled={shots.length!==4||payStatus!=="APPROVED"} title={payStatus!=="APPROVED"?"Unduhan aktif setelah pembayaran disetujui admin":undefined}>{payStatus==="APPROVED"?<Download size={15}/>:<Lock size={15}/>} Unduh</button></div>
-        <button className="btn-primary full" onClick={checkout} disabled={shots.length!==4||busy}>{busy&&shots.length===4?<LoaderCircle className="spin" size={16}/>:<Sparkles size={16}/>} {busy&&shots.length===4?"Menyimpan…":"Checkout"} <ChevronRight size={16}/></button>
-        <p className="tip">Checkout menyimpan fotomu, menjalankan AI quality check, lalu lanjut ke pembayaran QRIS. Tombol Unduh aktif setelah pembayaran disetujui admin.</p>
-        {qcStatus&&<div className="status-note"><Check size={15}/> AI QC: {qcStatus} {sessionId?`· ${sessionId.slice(0,8)}`:""}</div>}
-      </div></div>
-      <CollectionPicker look={look} onLook={setLook} frame={frameId} onFrame={setFrameId} mood={mood} onMood={setMood} photos={stripPhotos} disabled={busy}/>
+          <div className="cam-bar">
+            {!streamOn
+              ? <button className="btn-primary grow" onClick={startCamera} disabled={camState === "requesting"}>{camState === "requesting" ? <LoaderCircle className="spin" size={17} aria-hidden="true"/> : <Camera size={17} aria-hidden="true"/>}{camState === "requesting" ? "Menunggu izin…" : camState === "idle" ? "Aktifkan kamera" : "Coba lagi"}</button>
+              : shots.length === 4 && !busy
+                ? <button className="btn-primary grow" onClick={reset}><RefreshCw size={17} aria-hidden="true"/> Ambil ulang 4 foto</button>
+                : <button className="btn-primary grow" onClick={takeFour} disabled={busy || shots.length > 0}>{busy ? <LoaderCircle className="spin" size={17} aria-hidden="true"/> : <Camera size={17} aria-hidden="true"/>}{busy ? `Mengambil foto ${shotNo} dari 4…` : "Ambil 4 foto"}</button>}
+            {streamOn && <button className="btn-secondary" onClick={stopCamera} disabled={busy}><VideoOff size={16} aria-hidden="true"/> Matikan</button>}
+          </div>
+          <p className="message-line" role="status" aria-live="polite">{message}</p>
+        </div>
+
+        <aside className="booth-side" aria-label="Hasil foto">
+          <div className="side-head"><h3>Photostrip</h3><span>{shots.length} dari 4 foto</span></div>
+          <div className="strip-row">
+            <StripCanvas className="strip-canvas" frame={frameId} photos={stripPhotos} width={stripW} label={`Pratinjau photostrip frame ${ALL_FRAMES.find(f => f.id === frameId)?.name}, ${shots.length} dari 4 foto`}/>
+            <div className="side-controls">
+              <h4>Frame</h4>
+              <div className="frame-grid" role="group" aria-label="Pilih frame photostrip">{FRAMES.map(f => <button key={f.id} className={frameId === f.id ? "frame-chip on" : "frame-chip"} aria-pressed={frameId === f.id} onClick={() => setFrameId(f.id)} data-testid={`frame-${f.id}`}><StripCanvas className="frame-thumb" frame={f.id} photos={stripPhotos} width={30}/><span>{f.name}</span></button>)}</div>
+              <h4>Warna kamera</h4>
+              <div className="seg" role="group" aria-label="Warna kamera">{(Object.keys(filters) as FilterName[]).map(f => <button key={f} className={filter === f ? "seg-btn on" : "seg-btn"} aria-pressed={filter === f} onClick={() => setFilter(f)} disabled={busy}>{f}</button>)}</div>
+            </div>
+          </div>
+          <button className="theme-btn" onClick={() => setThemeOpen(true)} disabled={busy} aria-haspopup="dialog" data-testid="open-themes">
+            <Palette size={18} aria-hidden="true"/>
+            <span><b>Tema &amp; gaya foto</b><small>{frameName(frameId)} · {lookName(look)}</small></span>
+            <ChevronRight size={16} aria-hidden="true"/>
+          </button>
+          <div className="side-actions">
+            <button className="btn-primary" onClick={checkout} disabled={shots.length !== 4 || busy}>{busy && shots.length === 4 ? <LoaderCircle className="spin" size={16} aria-hidden="true"/> : null}{busy && shots.length === 4 ? "Menyimpan…" : "Lanjut ke checkout"}{!busy && <ChevronRight size={16} aria-hidden="true"/>}</button>
+            <button className="btn-secondary" onClick={downloadStrip} disabled={shots.length !== 4 || payStatus !== "APPROVED"}>{payStatus === "APPROVED" ? <Download size={15} aria-hidden="true"/> : <Lock size={15} aria-hidden="true"/>} Unduh</button>
+          </div>
+          <p className="side-hint">{payStatus === "APPROVED" ? "Pembayaran disetujui. Photostrip siap diunduh." : "Unduhan aktif setelah pembayaran disetujui admin. Checkout menyimpan foto dan menjalankan AI quality check."}</p>
+          {notice && <p className="note ok" role="status"><Check size={14} aria-hidden="true"/> {notice}</p>}
+          {qcStatus && <p className="note" role="status"><Check size={14} aria-hidden="true"/> AI QC: {qcStatus}{sessionId ? ` · ${sessionId.slice(0, 8)}` : ""}</p>}
+        </aside>
+
+        <div className="booth-tools">
+          <ArFilterPanel value={arFilter} onChange={setArFilter} intensity={intensity} onIntensity={setIntensity} arStatus={arStatus} faceCount={faceCount} streamOn={streamOn} busy={busy}/>
+          <details className="waifu-panel">
+            <summary><Wand2 size={16} aria-hidden="true"/> Karakter sendiri{waifuUrl ? ` · ${waifuName}` : ""}</summary>
+            <div className="waifu-inner">
+              <input ref={stickerInputRef} type="file" accept="image/png,image/webp,image/jpeg" hidden onChange={e=>{e.target.files?.[0]&&loadImageFile(e.target.files[0]);e.target.value="";}}/>
+              <button className="btn-secondary small" onClick={()=>stickerInputRef.current?.click()} disabled={busy}><Upload size={14} aria-hidden="true"/>{waifuUrl?"Ganti karakter":"Unggah karakter"}</button>
+              {!waifuUrl ? <p className="tip">Unggah PNG transparan (karakter anime, stiker, atau maskot). Setelah itu seret langsung di preview kamera untuk mengatur posisinya.</p> : <>
+                <p className="waifu-hint"><Move size={14} aria-hidden="true"/><span>Seret <strong>{waifuName}</strong> di preview, atau fokus lalu pakai tombol panah.</span></p>
+                <div className="waifu-controls"><label>Ukuran<input type="range" min="8" max="60" value={waifuSize} disabled={busy} onChange={e=>setWaifuSize(+e.target.value)}/><output>{waifuSize}%</output></label>
+                  <label>Rotasi<input type="range" min="-90" max="90" value={waifuRotation} disabled={busy} onChange={e=>setWaifuRotation(+e.target.value)}/><output>{waifuRotation}°</output></label></div>
+                <div className="waifu-buttons"><button className={waifuFlip ? "btn-secondary small active" : "btn-secondary small"} aria-pressed={waifuFlip} onClick={()=>setWaifuFlip(f=>!f)} disabled={busy}><FlipHorizontal size={14} aria-hidden="true"/> Balik</button><button className="btn-secondary small" onClick={resetWaifu} disabled={busy}><RefreshCw size={14} aria-hidden="true"/> Reset</button><button className="btn-secondary small" onClick={()=>{if(waifuUrl)URL.revokeObjectURL(waifuUrl);setWaifuUrl(null);setWaifuFlip(false);}} disabled={busy}><Trash2 size={14} aria-hidden="true"/> Hapus</button></div></>}
+            </div>
+          </details>
+        </div>
+      </div>
+      <ThemeDrawer open={themeOpen} onClose={() => setThemeOpen(false)} look={look} onLook={setLook} frame={frameId} onFrame={setFrameId} mood={mood} onMood={setMood} photos={stripPhotos} disabled={busy}/>
     </section>}
     {page === "payment" && <section className="studio-card payment-page"><div className="section-heading"><div><p className="eyebrow">PESANANMU</p><h2>Selesaikan <i>pembayaran</i></h2></div><span className="step-label">02 — PEMBAYARAN</span></div>
       <div className="payment-content"><div className="payment-preview"><h3>Photostrip-mu</h3>{shots.length === 4 ? <StripCanvas className="payment-canvas" frame={frameId} photos={stripPhotos} width={240} label="Photostrip-mu"/> : <div className="payment-empty"><ImagePlus size={28}/><p>Belum ada foto</p><button className="btn-primary" onClick={() => setPage("studio")}>Ke Photobooth</button></div>}</div>
