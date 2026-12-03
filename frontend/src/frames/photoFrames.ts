@@ -167,28 +167,66 @@ function decorate(ctx: Ctx, id: FrameId) {
   }
 }
 
+/* ---------- aksen mode tampilan (Kawaii / Boy) ----------
+   Tanpa teks. Digambar di dalam clip yang sama (di luar kotak foto), kecil dan hanya di tepi, supaya frame pilihan pengguna tetap terbaca. */
+export type StripMode = "kawaii" | "boy" | "none";
+
+function tape(ctx: Ctx, cx: number, cy: number, deg: number, w: number, h: number, fill: string) {
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(deg * Math.PI / 180);
+  ctx.fillStyle = fill; ctx.fillRect(-w / 2, -h / 2, w, h);
+  ctx.fillStyle = "rgba(255,255,255,.4)"; for (let x = -w / 2 + 14; x < w / 2 - 8; x += 26) ctx.fillRect(x, -h / 2, 9, h); // garis washi
+  ctx.restore();
+}
+function modeAccents(ctx: Ctx, mode: StripMode) {
+  if (mode === "none") return;
+  const W = STRIP_W, H = STRIP_H, gapY = (i: number) => PAD + i * (PH_H + GAP) + PH_H + GAP / 2;
+  ctx.save();
+  if (mode === "kawaii") { // scrapbook: washi tape di sudut, pita dan kilau di pita bawah, hati dan bintang kecil di celah
+    tape(ctx, 40, 34, -38, 200, 46, "rgba(243,168,184,.94)"); tape(ctx, W - 40, 34, 38, 200, 46, "rgba(250,214,150,.94)");
+    bow(ctx, W / 2, H - 50, 27, "#E0566F", "#FFF3E8");
+    ctx.fillStyle = "#F4A09A"; for (const d of [-1, 1]) { sparkle(ctx, W / 2 + d * 150, H - 52, 15); ctx.fill(); sparkle(ctx, W / 2 + d * 208, H - 38, 8); ctx.fill(); }
+    for (let i = 0; i < 3; i++) for (const x of [21, W - 21]) { ctx.fillStyle = (i + (x > 100 ? 1 : 0)) % 2 ? "#F4A09A" : "#F07A92"; if ((i + (x > 100 ? 1 : 0)) % 2) { sparkle(ctx, x, gapY(i), 9); ctx.fill(); } else { heart(ctx, x, gapY(i), 8); ctx.fill(); } }
+  } else { // street editorial: bingkai hairline + tanda potong, silang registrasi di celah, penggaris dan penanda di pita bawah
+    const c = "rgba(142,154,171,.95)"; ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineCap = "butt";
+    ctx.lineWidth = 2; ctx.strokeRect(5, 5, W - 10, H - 10);
+    ctx.lineWidth = 4; const m = 9, L = 40; ctx.beginPath();
+    ctx.moveTo(m, m + L); ctx.lineTo(m, m); ctx.lineTo(m + L, m); ctx.moveTo(W - m - L, m); ctx.lineTo(W - m, m); ctx.lineTo(W - m, m + L);
+    ctx.moveTo(m, H - m - L); ctx.lineTo(m, H - m); ctx.lineTo(m + L, H - m); ctx.moveTo(W - m - L, H - m); ctx.lineTo(W - m, H - m); ctx.lineTo(W - m, H - m - L); ctx.stroke();
+    ctx.lineWidth = 3; ctx.beginPath(); for (let i = 0; i < 3; i++) for (const x of [21, W - 21]) { ctx.moveTo(x - 9, gapY(i)); ctx.lineTo(x + 9, gapY(i)); ctx.moveTo(x, gapY(i) - 9); ctx.lineTo(x, gapY(i) + 9); } ctx.stroke();
+    ctx.lineWidth = 3; ctx.beginPath(); for (let k = 0; k <= 20; k++) { const x = W / 2 - 100 + k * 10, tall = k % 5 === 0; ctx.moveTo(x, H - 66); ctx.lineTo(x, H - (tall ? 36 : 50)); } ctx.stroke();
+    ctx.fillRect(PAD + 4, H - 62, 20, 20); ctx.lineWidth = 3; for (let k = 0; k < 4; k++) ctx.strokeRect(W - PAD - 24 - k * 32, H - 62, 20, 20);
+  }
+  ctx.restore();
+}
+
 /* ---------- renderer utama ---------- */
-function drawPhoto(ctx: Ctx, img: Img | null | undefined, i: number) {
+function drawPhoto(ctx: Ctx, img: Img | null | undefined, i: number, mode: StripMode) {
   const r = photoRect(i);
   ctx.save(); ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
   if (img) {
     const { w, h } = imgSize(img); const s = Math.max(r.w / w, r.h / h), sw = r.w / s, sh = r.h / s;
     ctx.imageSmoothingQuality = "high"; ctx.drawImage(img, (w - sw) / 2, (h - sh) / 2, sw, sh, r.x, r.y, r.w, r.h);
   } else { // slot kosong
-    ctx.fillStyle = "#EFE2D8"; ctx.fillRect(r.x, r.y, r.w, r.h); ctx.fillStyle = "rgba(196,69,47,.28)"; sparkle(ctx, r.x + r.w / 2, r.y + r.h / 2, 46); ctx.fill();
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    if (mode === "boy") { // slot kosong: abu dingin + tanda silang bidik
+      ctx.fillStyle = "#D5DAE0"; ctx.fillRect(r.x, r.y, r.w, r.h); ctx.strokeStyle = "rgba(60,72,90,.45)"; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(cx - 34, cy); ctx.lineTo(cx + 34, cy); ctx.moveTo(cx, cy - 34); ctx.lineTo(cx, cy + 34); ctx.stroke();
+    } else if (mode === "kawaii") { ctx.fillStyle = "#F7E3E0"; ctx.fillRect(r.x, r.y, r.w, r.h); ctx.fillStyle = "rgba(194,48,70,.3)"; sparkle(ctx, cx, cy, 46); ctx.fill(); }
+    else { ctx.fillStyle = "#EFE2D8"; ctx.fillRect(r.x, r.y, r.w, r.h); ctx.fillStyle = "rgba(196,69,47,.28)"; sparkle(ctx, cx, cy, 46); ctx.fill(); }
   }
   ctx.restore();
 }
 
 /** Render photostrip penuh. scale=1 -> 900×2698 (resolusi export). photos: 4 gambar (null = slot kosong). */
-export function renderStrip(ctx: Ctx, frame: FrameId, photos: (Img | null | undefined)[], scale = 1) {
+export function renderStrip(ctx: Ctx, frame: FrameId, photos: (Img | null | undefined)[], scale = 1, mode: StripMode = "none") {
   ctx.save(); ctx.scale(scale, scale);
   background(ctx, frame);
   ctx.save(); // clip evenodd: dekorasi hanya di luar keempat kotak foto
   ctx.beginPath(); ctx.rect(0, 0, STRIP_W, STRIP_H); for (let i = 0; i < 4; i++) { const r = photoRect(i); ctx.rect(r.x, r.y, r.w, r.h); } ctx.clip("evenodd");
   decorate(ctx, frame);
+  modeAccents(ctx, mode);
   ctx.restore();
-  for (let i = 0; i < 4; i++) drawPhoto(ctx, photos[i], i);
+  for (let i = 0; i < 4; i++) drawPhoto(ctx, photos[i], i, mode);
   ctx.restore();
 }
 

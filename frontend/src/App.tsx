@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Camera, Check, ChevronRight, Download, Heart, ImagePlus, LoaderCircle, RefreshCw, Wand2, Lock, Clock, XCircle, Mail, Palette, VideoOff } from "lucide-react";
 import { StripCanvas } from "./frames/StripCanvas";
 import { ALL_FRAMES, FRAMES, STRIP_H, STRIP_W, renderStrip, type FrameId } from "./frames/photoFrames";
 import { ThemeDrawer } from "./collection/ThemeDrawer";
 import { ArFilterPanel, ArStatus } from "./ar/ArFilterPanel";
 import { CharacterPanel } from "./studio/CharacterPanel";
-import { Sakura, Sparkle, Rule } from "./ui/Decor";
+import { Bow, ModeMark, Sparkle, Rule } from "./ui/Decor";
+import { ModeSwitch, applyMode, readMode, type Mode } from "./ui/ModeSwitch";
 import { lookedPhoto, processLook } from "./collection/looks";
 import { lookName, frameName, type LookId, type MoodId } from "./collection/catalog";
 import { getFaceTracker, type FaceTracker, type TrackedFace } from "./ar/faceTracker";
@@ -63,7 +64,7 @@ function Sky() { return null; } // tema baru: tanpa latar bintang/kelopak animas
 /** Logo: stempel hanko persegi dengan karakter 星 (hoshi = bintang). */
 function MoonMark() {
   return <svg viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="6" fill="currentColor" />
-    <text x="20" y="29" textAnchor="middle" fontSize="25" fontWeight="700" fill="#F4EFE6" fontFamily="'Shippori Mincho','Noto Serif JP',serif">星</text></svg>;
+    <text x="20" y="29" textAnchor="middle" fontSize="25" fontWeight="700" fill="var(--paper)" fontFamily="'Shippori Mincho','Noto Serif JP',serif">星</text></svg>;
 }
 
 /** Ilustrasi hero: photostrip 4-cut datar (ink + vermilion) di atas lingkaran matahari. */
@@ -200,6 +201,9 @@ export default function App() {
   const [shotNo, setShotNo] = useState(0); // foto yang sedang disiapkan saat capture (1..4), 0 = tidak sedang capture
   const [themeOpen, setThemeOpen] = useState(false);
   const [toolTab, setToolTab] = useState<"filter" | "char">("filter");
+  const [mode, setModeState] = useState<Mode>(readMode); // tema visual saja: tidak menyentuh state kamera, foto, atau checkout
+  useLayoutEffect(() => { applyMode(mode, false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const setMode = (m: Mode) => { if (m === mode) return; applyMode(m, true); setModeState(m); };
   const [notice, setNotice] = useState<string | null>(null); // umpan balik singkat (mis. unduhan berhasil)
   const [frameId, setFrameId] = useState<FrameId>("basic");
   const [photoImgs, setPhotoImgs] = useState<HTMLImageElement[]>([]);
@@ -435,7 +439,7 @@ export default function App() {
     const bitmaps = await Promise.all(shots.map(s => createImageBitmap(s.blob)));
     const images = look === "none" ? bitmaps : bitmaps.map(b => processLook(b, look)); // filter yang sama dengan preview
     const canvas = document.createElement("canvas"); canvas.width = STRIP_W; canvas.height = STRIP_H;
-    renderStrip(canvas.getContext("2d")!, frameId, images, 1); // renderer yang sama dengan preview
+    renderStrip(canvas.getContext("2d")!, frameId, images, 1, mode); // renderer yang sama dengan preview
     bitmaps.forEach(im => im.close());
     return canvas;
   }
@@ -480,10 +484,10 @@ export default function App() {
       <Rule/>
       <section className="feature-row" aria-label="Cara kerja"><article className="feature-card"><span className="feature-icon"><Camera size={22}/></span><span className="feature-step">LANGKAH 01</span><h3>Ambil 4 foto</h3><p>Nyalakan kamera, countdown berjalan otomatis, dan empat cut langsung siap.</p></article><article className="feature-card"><span className="feature-icon"><Wand2 size={22}/></span><span className="feature-step">LANGKAH 02</span><h3>Percantik gaya anime</h3><p>Pilih filter lembut, coba filter AR anime yang mengikuti wajahmu, lalu tambahkan waifu favoritmu dan atur posisinya dengan sekali seret.</p></article><article className="feature-card"><span className="feature-icon"><Heart size={22}/></span><span className="feature-step">LANGKAH 03</span><h3>Simpan &amp; bayar mudah</h3><p>Bayar lewat QRIS, lalu unduh photostrip-mu sebagai kenang-kenangan.</p></article></section></>}
     {page === "studio" && <section className="studio" aria-labelledby="studio-title">
-      <header className="studio-head"><Sakura size={22} className="head-mark"/><h2 id="studio-title">Photobooth</h2><p>Ambil empat foto, pilih frame, lalu lanjut ke checkout.</p></header>
+      <header className="studio-head"><ModeMark/><h2 id="studio-title">Photobooth</h2><p>Ambil empat foto, pilih frame, lalu lanjut ke checkout.</p><ModeSwitch mode={mode} onChange={setMode}/></header>
       <div className="booth">
         <div className="booth-stage">
-          <div className="stage-wrap"><span className="tape tape-l" aria-hidden="true"/><span className="tape tape-r" aria-hidden="true"/>
+          <div className="stage-wrap"><span className="tape tape-l deco-k" aria-hidden="true"/><span className="tape tape-r deco-k" aria-hidden="true"/><span className="vf tl deco-b" aria-hidden="true"/><span className="vf tr deco-b" aria-hidden="true"/><span className="vf bl deco-b" aria-hidden="true"/><span className="vf br deco-b" aria-hidden="true"/>
           <div className="video-stage" ref={stageRef}>
             <video ref={videoRef} autoPlay playsInline muted className={streamOn ? "video-on" : "video-off"} style={{ filter: filters[filter] }}/>
             {!streamOn && <div className="camera-placeholder" role={camState === "idle" || camState === "requesting" ? undefined : "alert"}>
@@ -493,6 +497,7 @@ export default function App() {
             </div>}
             {arFilter !== "none" && <canvas ref={arCanvasRef} className="ar-overlay" aria-hidden="true"/>}
             {waifuUrl && <img className={dragging ? "waifu-overlay dragging" : busy ? "waifu-overlay locked" : "waifu-overlay"} src={waifuUrl} alt={`Karakter ${waifuName}. Seret atau gunakan tombol panah untuk memindahkan`} draggable={false} tabIndex={0} data-testid="waifu-overlay" style={{ left: `${waifuX}%`, top: `${waifuY}%`, width: `${waifuSize}%`, transform: `translate(-50%,-50%) rotate(${waifuRotation}deg) scaleX(${waifuFlip ? -1 : 1})` }} onPointerDown={waifuPointerDown} onPointerMove={waifuPointerMove} onPointerUp={waifuPointerEnd} onPointerCancel={waifuPointerEnd} onKeyDown={waifuKeyDown}/>}
+            <span className="vf-note deco-b" aria-hidden="true">FRM {String(shots.length).padStart(2, "0")}/04 · 4:3</span>
             <span className="stage-chip"><i className={streamOn ? "dot live" : "dot"} aria-hidden="true"/>{busy && shotNo ? `Foto ${shotNo} dari 4` : streamOn ? "Kamera aktif" : "Kamera mati"}</span>
             {(streamOn || camState === "idle") && <p className="stage-note" role="status" aria-live="polite">{arFilter !== "none" && streamOn ? <ArStatus value={arFilter} arStatus={arStatus} faceCount={faceCount} streamOn={streamOn}/> : message}</p>}
             {countdown !== null && <div className="countdown" aria-hidden="true">{countdown === 0 ? "✓" : countdown}</div>}
@@ -508,9 +513,9 @@ export default function App() {
         </div>
 
         <aside className="booth-side" aria-label="Hasil foto">
-          <div className="side-head"><h3><span className="marker">Photostrip</span></h3><span>{shots.length} dari 4 foto</span></div>
+          <div className="side-head"><h3><span className="marker">Photostrip</span><Bow size={30} className="side-bow deco-k"/></h3><span>{shots.length} dari 4 foto</span></div>
           <div className="strip-row">
-            <StripCanvas className="strip-canvas" frame={frameId} photos={stripPhotos} width={stripW} label={`Pratinjau photostrip frame ${ALL_FRAMES.find(f => f.id === frameId)?.name}, ${shots.length} dari 4 foto`}/>
+            <StripCanvas className="strip-canvas" mode={mode} frame={frameId} photos={stripPhotos} width={stripW} label={`Pratinjau photostrip frame ${ALL_FRAMES.find(f => f.id === frameId)?.name}, ${shots.length} dari 4 foto`}/>
             <div className="side-controls">
               <h4>Frame</h4>
               <div className="frame-grid" role="group" aria-label="Pilih frame photostrip">{FRAMES.map(f => <button key={f.id} className={frameId === f.id ? "frame-chip on" : "frame-chip"} aria-pressed={frameId === f.id} onClick={() => setFrameId(f.id)} data-testid={`frame-${f.id}`}><StripCanvas className="frame-thumb" frame={f.id} photos={stripPhotos} width={30}/><span>{f.name}</span></button>)}</div>
@@ -549,7 +554,7 @@ export default function App() {
       <ThemeDrawer open={themeOpen} onClose={() => setThemeOpen(false)} look={look} onLook={setLook} frame={frameId} onFrame={setFrameId} mood={mood} onMood={setMood} photos={stripPhotos} disabled={busy}/>
     </section>}
     {page === "payment" && <section className="studio-card payment-page"><div className="section-heading"><div><p className="eyebrow">PESANANMU</p><h2>Selesaikan <i>pembayaran</i></h2></div><span className="step-label">02 — PEMBAYARAN</span></div>
-      <div className="payment-content"><div className="payment-preview"><h3>Photostrip-mu</h3>{shots.length === 4 ? <StripCanvas className="payment-canvas" frame={frameId} photos={stripPhotos} width={240} label="Photostrip-mu"/> : <div className="payment-empty"><ImagePlus size={28}/><p>Belum ada foto</p><button className="btn-primary" onClick={() => setPage("studio")}>Ke Photobooth</button></div>}</div>
+      <div className="payment-content"><div className="payment-preview"><h3>Photostrip-mu</h3>{shots.length === 4 ? <StripCanvas className="payment-canvas" mode={mode} frame={frameId} photos={stripPhotos} width={240} label="Photostrip-mu"/> : <div className="payment-empty"><ImagePlus size={28}/><p>Belum ada foto</p><button className="btn-primary" onClick={() => setPage("studio")}>Ke Photobooth</button></div>}</div>
       <div className="payment-details"><p className="eyebrow">CHECKOUT</p><h3>Hoshi 4-Cut</h3><p>Photostrip digital · 4 foto</p><div className="payment-price">Rp 15.000 <small>/ sesi</small></div>
         <PaymentStatusCard status={payStatus} reason={payReason} checking={payChecking} error={payError} canRefresh={!!sessionId} onRefresh={refreshPayment}/>
         {payStatus !== "APPROVED" && <><div className="qris-box"><p className="eyebrow">SCAN UNTUK BAYAR · QRIS</p><img src="/qris.jpg" alt="QRIS pembayaran Hoshi Studio" className="qris-image"/><a className="btn-secondary full qris-download" href="/qris.jpg" download="QRIS-Hoshi-Studio.jpg">Unduh QRIS</a></div>
